@@ -128,7 +128,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           <button
             onClick={onNext ?? onClose}
             className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--bg-app)' }}
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
           >
             {onNext ? nextLabel : 'Back to Map'}
             <ArrowRight className="w-4 h-4" />

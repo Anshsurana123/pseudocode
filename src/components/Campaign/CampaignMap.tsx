@@ -115,7 +115,7 @@ export const CampaignMap: React.FC = () => {
               <button
                 onClick={() => openQuest(nextQuest.q.id)}
                 className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm cursor-pointer transition-transform hover:scale-[1.02]"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--bg-app)' }}
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
               >
                 {completedQuestCount === 0 ? 'Start Quest 1' : 'Continue Quest'}
                 <ArrowRight className="w-4 h-4" />

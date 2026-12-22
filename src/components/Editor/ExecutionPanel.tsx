@@ -100,7 +100,7 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
               onRun();
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-opacity hover:opacity-90"
-            style={{ backgroundColor: 'var(--emerald)', color: '#052016' }}
+            style={{ backgroundColor: 'var(--emerald)', color: 'var(--on-emerald)' }}
           >
             <Play className="w-3.5 h-3.5 fill-current" /> Run
           </button>

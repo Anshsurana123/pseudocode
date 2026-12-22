@@ -155,7 +155,7 @@ export const ExamSimulator: React.FC = () => {
               <button
                 onClick={() => startPaper(paper)}
                 className="w-full py-2.5 rounded-xl font-bold text-sm cursor-pointer"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--bg-app)' }}
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
               >
                 Start Timed Mock
               </button>
@@ -204,7 +204,7 @@ export const ExamSimulator: React.FC = () => {
               <button
                 onClick={handleSubmitPaper}
                 className="px-4 py-2 rounded-xl font-bold text-xs cursor-pointer"
-                style={{ backgroundColor: 'var(--emerald)', color: '#052016' }}
+                style={{ backgroundColor: 'var(--emerald)', color: 'var(--on-emerald)' }}
               >
                 Submit Paper
               </button>

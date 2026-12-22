@@ -233,7 +233,7 @@ export const LessonStage: React.FC<LessonStageProps> = ({ quest, onBack, onNextQ
           onClick={handleSubmitCheck}
           disabled={!allAnswered}
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm cursor-pointer disabled:opacity-40"
-          style={{ backgroundColor: 'var(--accent)', color: 'var(--bg-app)' }}
+          style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
         >
           <CheckCircle2 className="w-4 h-4" />
           Check Answers &amp; Complete

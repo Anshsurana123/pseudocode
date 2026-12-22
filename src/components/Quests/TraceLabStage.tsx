@@ -201,7 +201,7 @@ export const TraceLabStage: React.FC<TraceLabStageProps> = ({ quest, onBack, onN
             <button
               onClick={handleCheck}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm cursor-pointer"
-              style={{ backgroundColor: 'var(--emerald)', color: '#052016' }}
+              style={{ backgroundColor: 'var(--emerald)', color: 'var(--on-emerald)' }}
             >
               <CheckCircle2 className="w-4 h-4" /> Check Trace Table
             </button>

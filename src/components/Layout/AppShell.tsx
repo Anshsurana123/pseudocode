@@ -98,7 +98,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <div className="hidden md:flex items-center gap-3 px-5 py-5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
           <div
             className="w-9 h-9 rounded-xl flex items-center justify-center font-mono-code font-bold text-base shadow-sm"
-            style={{ backgroundColor: 'var(--accent)', color: state.theme === 'dark' ? '#08111e' : '#ffffff' }}
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
           >
             ←
           </div>
@@ -180,15 +180,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 borderColor: 'var(--border)',
                 color: 'var(--text-secondary)',
               }}
-              title="Switch Studio Dark / Exam Paper Light theme"
+              title="Switch Dark Ink / Warm Paper theme"
             >
               {state.theme === 'dark' ? (
                 <>
-                  <Sun className="w-3.5 h-3.5" /> Exam Light
+                  <Sun className="w-3.5 h-3.5" /> Warm Paper
                 </>
               ) : (
                 <>
-                  <Moon className="w-3.5 h-3.5" /> Studio Dark
+                  <Moon className="w-3.5 h-3.5" /> Dark Ink
                 </>
               )}
             </button>

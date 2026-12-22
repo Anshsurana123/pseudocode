@@ -120,7 +120,7 @@ export const CodeArenaStage: React.FC<CodeArenaStageProps> = ({ quest, onBack, o
             <button
               onClick={handleSubmit}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm cursor-pointer"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--bg-app)' }}
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
             >
               <CheckCircle2 className="w-4 h-4" /> Submit &amp; Grade
             </button>
