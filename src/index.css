@@ -1,0 +1,221 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Courier New", Consolas, monospace;
+}
+
+:root {
+  /* Exam Paper Light Theme — Cambridge Burgundy Atelier */
+  --bg-app: #f7f4ef;
+  --bg-sidebar: #f0ebe3;
+  --bg-surface: #ffffff;
+  --bg-surface-2: #f4efe7;
+  --bg-surface-3: #e8e0d4;
+  --bg-editor: #fdfcfa;
+  --bg-gutter: #f2ede4;
+  --border: #d8cfc2;
+  --border-subtle: #e7dfd4;
+  --text-primary: #1c1917;
+  --text-secondary: #57534e;
+  --text-muted: #78716c;
+  --accent: #8b1d3d;
+  --accent-hover: #701630;
+  --accent-soft: rgba(139, 29, 61, 0.11);
+  --accent-text: #8b1d3d;
+  --emerald: #047857;
+  --emerald-soft: rgba(4, 120, 87, 0.11);
+  --sky: #0369a1;
+  --sky-soft: rgba(3, 105, 161, 0.11);
+  --amber: #b45309;
+  --amber-soft: rgba(180, 83, 9, 0.12);
+  --rose: #be123c;
+  --rose-soft: rgba(190, 18, 60, 0.11);
+  --violet: #6d28d9;
+  --violet-soft: rgba(109, 40, 217, 0.11);
+
+  /* Syntax highlighting (light) */
+  --syn-keyword: #8b1d3d;
+  --syn-type: #0369a1;
+  --syn-builtin: #6d28d9;
+  --syn-string: #047857;
+  --syn-number: #b45309;
+  --syn-comment: #8c8277;
+  --syn-operator: #be123c;
+  --syn-ident: #1c1917;
+  --syn-active-line: rgba(139, 29, 61, 0.08);
+  --syn-error-line: rgba(190, 18, 60, 0.12);
+  --syn-warn-line: rgba(180, 83, 9, 0.12);
+
+  --shadow-card: 0 1px 2px rgba(28, 25, 23, 0.05), 0 4px 12px rgba(28, 25, 23, 0.04);
+  --shadow-pop: 0 10px 30px rgba(28, 25, 23, 0.12);
+}
+
+.dark {
+  /* Dark Studio Theme — Scholarly Deep Slate-Indigo */
+  --bg-app: #0b1020;
+  --bg-sidebar: #0e1428;
+  --bg-surface: #121a30;
+  --bg-surface-2: #18223d;
+  --bg-surface-3: #222f52;
+  --bg-editor: #0c1326;
+  --bg-gutter: #0f172d;
+  --border: #253358;
+  --border-subtle: #1c2745;
+  --text-primary: #eef2ff;
+  --text-secondary: #a5b4cf;
+  --text-muted: #7081a3;
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --accent-text: #7dd3fc;
+  --emerald: #34d399;
+  --emerald-soft: rgba(52, 211, 153, 0.14);
+  --sky: #38bdf8;
+  --sky-soft: rgba(56, 189, 248, 0.14);
+  --amber: #fbbf24;
+  --amber-soft: rgba(251, 191, 36, 0.14);
+  --rose: #fb7185;
+  --rose-soft: rgba(251, 113, 133, 0.14);
+  --violet: #a78bfa;
+  --violet-soft: rgba(167, 139, 250, 0.15);
+
+  /* Syntax highlighting (dark) */
+  --syn-keyword: #f472b6;
+  --syn-type: #38bdf8;
+  --syn-builtin: #c4b5fd;
+  --syn-string: #34d399;
+  --syn-number: #fbbf24;
+  --syn-comment: #64748b;
+  --syn-operator: #fb7185;
+  --syn-ident: #e2e8f0;
+  --syn-active-line: rgba(56, 189, 248, 0.15);
+  --syn-error-line: rgba(251, 113, 133, 0.16);
+  --syn-warn-line: rgba(251, 191, 36, 0.14);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.2);
+  --shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.48);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+
+/* Custom subtle scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: var(--border);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-muted);
+}
+
+/* Synchronized code editor layer */
+.pseudo-code-layer {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  line-height: 22px;
+  tab-size: 3;
+  letter-spacing: 0px;
+  white-space: pre;
+  word-wrap: normal;
+  font-variant-ligatures: none;
+  padding: 12px 16px;
+}
+
+/* Flashcard 3D flip */
+.perspective-1200 {
+  perspective: 1200px;
+}
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+.backface-hidden {
+  backface-visibility: hidden;
+}
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+/* Changed cell highlight animation */
+@keyframes pulse-flash {
+  0% {
+    background-color: var(--amber-soft);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+.animate-flash {
+  animation: pulse-flash 0.9s ease-out;
+}
+
+/* Gentle float for hero badge */
+@keyframes float-y {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+.animate-float {
+  animation: float-y 4s ease-in-out infinite;
+}
+
+/* Pop in animation */
+@keyframes pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.95) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+.animate-pop-in {
+  animation: pop-in 0.22s ease-out;
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .animate-float,
+  .animate-pop-in,
+  .animate-flash {
+    animation: none;
+  }
+}

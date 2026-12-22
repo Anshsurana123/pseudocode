@@ -1,0 +1,4 @@
+# Exclude local reference PDF and test files from Vercel uploads
+*.pdf
+src/__tests__/
+vitest.config.ts
