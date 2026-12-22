@@ -51,6 +51,7 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
   const [lines, setLines] = useState<PlacedLine[]>(initialLines);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [hintsShown, setHintsShown] = useState(0);
+  const [wrongIndentIds, setWrongIndentIds] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string; output?: string[] } | null>(null);
   const [victory, setVictory] = useState<{ stars: 1 | 2 | 3; xp: number; badges: string[]; score: number } | null>(null);
 
@@ -89,17 +90,51 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
 
   const handleCheck = () => {
     const g = gradeSolution(assembled, quest.testCases, hintsShown, { seed: 42 });
-    if (g.passed) {
-      playSound('victory');
-      const stars: 1 | 2 | 3 = hintsShown === 0 ? 3 : 2;
-      const res = completeQuest(quest.id, stars, g.lint.complianceScore, hintsShown, quest.xpReward);
-      setVictory({ stars, xp: res.xpEarned, badges: res.newAchievements, score: g.lint.complianceScore });
-      setFeedback({ ok: true, msg: 'All tests passed!', output: g.execution.outputs });
-    } else {
+    const badIndents = lines.filter((l) => l.indent !== l.expectedIndent);
+
+    if (!g.passed) {
+      setWrongIndentIds([]);
       playSound('error');
-      const firstErr = g.execution.errors[0]?.message ?? g.results.find((r) => !r.passed)?.reason ?? 'Order or logic does not pass tests yet.';
+      const firstErr =
+        g.lintBlocked
+          ? `Examiner Audit blocked passing (${g.lint.errorCount} error(s)): Line ${g.lint.issues.find((i) => i.severity === 'error')?.line ?? '?'} — ${g.lint.issues.find((i) => i.severity === 'error')?.message ?? ''}`
+          : g.execution.errors[0]?.message ?? g.results.find((r) => !r.passed)?.reason ?? 'Order or logic does not pass tests yet.';
       setFeedback({ ok: false, msg: firstErr, output: g.execution.outputs });
+      return;
     }
+
+    if (g.lint.warningCount > 0) {
+      setWrongIndentIds([]);
+      playSound('error');
+      const firstWarn = g.lint.issues.find((i) => i.severity === 'warning');
+      setFeedback({
+        ok: false,
+        msg: `Output ran, but statement order violates Cambridge rules: Line ${firstWarn?.line ?? '?'} — ${firstWarn?.message ?? 'check declaration and block ordering.'}`,
+        output: g.execution.outputs,
+      });
+      return;
+    }
+
+    if (badIndents.length > 0) {
+      const badNums = lines
+        .map((l, idx) => (l.indent !== l.expectedIndent ? idx + 1 : null))
+        .filter((n): n is number => n !== null);
+      setWrongIndentIds(badIndents.map((l) => l.id));
+      playSound('error');
+      setFeedback({
+        ok: false,
+        msg: `Order is right, but fix indentation (3 spaces per block, Guide §1.2) on line(s): ${badNums.join(', ')}.`,
+        output: g.execution.outputs,
+      });
+      return;
+    }
+
+    setWrongIndentIds([]);
+    playSound('victory');
+    const stars: 1 | 2 | 3 = hintsShown === 0 && g.lint.complianceScore >= 95 ? 3 : 2;
+    const res = completeQuest(quest.id, stars, g.lint.complianceScore, hintsShown, quest.xpReward);
+    setVictory({ stars, xp: res.xpEarned, badges: res.newAchievements, score: g.lint.complianceScore });
+    setFeedback({ ok: true, msg: 'All tests, Cambridge rules, and indentation passed!', output: g.execution.outputs });
   };
 
   const handleAutoIndentHint = () => {
@@ -155,8 +190,18 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
               onDrop={() => handleDrop(idx)}
               className="flex items-center gap-2 rounded-xl border px-2.5 py-2 cursor-grab active:cursor-grabbing transition-all"
               style={{
-                backgroundColor: dragIdx === idx ? 'var(--accent-soft)' : 'var(--bg-editor)',
-                borderColor: dragIdx === idx ? 'var(--accent)' : 'var(--border-subtle)',
+                backgroundColor:
+                  dragIdx === idx
+                    ? 'var(--accent-soft)'
+                    : wrongIndentIds.includes(line.id)
+                      ? 'var(--rose-soft)'
+                      : 'var(--bg-editor)',
+                borderColor:
+                  dragIdx === idx
+                    ? 'var(--accent)'
+                    : wrongIndentIds.includes(line.id)
+                      ? 'var(--rose)'
+                      : 'var(--border-subtle)',
               }}
             >
               <span className="w-5 text-[11px] font-mono-code text-right shrink-0 select-none" style={{ color: 'var(--text-muted)' }}>

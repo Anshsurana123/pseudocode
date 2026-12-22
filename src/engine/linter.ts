@@ -1,6 +1,6 @@
 import { BUILTIN_FUNCTIONS, tokenize } from './lexer';
 import { parsePseudocode } from './parser';
-import type { Expr, LintIssue, LintReport, Stmt } from './types';
+import type { Expr, LintIssue, LintReport, Stmt, TypeSpec } from './types';
 
 function makeIssue(
   rule: string,
@@ -29,6 +29,192 @@ function isLiteralExpr(expr: Expr): boolean {
   return false;
 }
 
+const BUILTIN_ARITY: Record<string, number> = {
+  LENGTH: 1,
+  RIGHT: 2,
+  LEFT: 2,
+  MID: 3,
+  LCASE: 1,
+  UCASE: 1,
+  TO_UPPER: 1,
+  TO_LOWER: 1,
+  NUM_TO_STR: 1,
+  STR_TO_NUM: 1,
+  IS_NUM: 1,
+  ASC: 1,
+  CHR: 1,
+  INT: 1,
+  RAND: 1,
+  DIV: 2,
+  MOD: 2,
+  DAY: 1,
+  MONTH: 1,
+  YEAR: 1,
+  DAYINDEX: 1,
+  SETDATE: 3,
+  TODAY: 0,
+  EOF: 1,
+};
+
+const CALL_TYPO_HINTS: Record<string, { message: string; guideRef: string; fix: string }> = {
+  OUT: {
+    message: "Unknown statement/function 'OUT(...)'. Cambridge 9618 uses OUTPUT without parentheses.",
+    guideRef: 'Guide §5.1, p. 15',
+    fix: 'Replace OUT(a, b) with OUTPUT a, b',
+  },
+  PRINT: {
+    message: "Unknown function 'PRINT(...)'. Use OUTPUT without parentheses in Cambridge 9618.",
+    guideRef: 'Guide §5.1, p. 15',
+    fix: 'Replace PRINT(a, b) with OUTPUT a, b',
+  },
+  DISPLAY: {
+    message: "Unknown function 'DISPLAY(...)'. Use OUTPUT without parentheses in Cambridge 9618.",
+    guideRef: 'Guide §5.1, p. 15',
+    fix: 'Replace DISPLAY(a, b) with OUTPUT a, b',
+  },
+  ECHO: {
+    message: "Unknown function 'ECHO(...)'. Use OUTPUT without parentheses in Cambridge 9618.",
+    guideRef: 'Guide §5.1, p. 15',
+    fix: 'Replace ECHO(x) with OUTPUT x',
+  },
+  SHOW: {
+    message: "Unknown function 'SHOW(...)'. Use OUTPUT without parentheses in Cambridge 9618.",
+    guideRef: 'Guide §5.1, p. 15',
+    fix: 'Replace SHOW(x) with OUTPUT x',
+  },
+  WRITE: {
+    message: "Unknown call 'WRITE(...)'. Use OUTPUT for console output or WRITEFILE for files.",
+    guideRef: 'Guide §5.1, §9.1',
+    fix: 'Use OUTPUT x (or WRITEFILE "file.txt", x)',
+  },
+  WRITELN: {
+    message: "Unknown call 'WRITELN(...)'. Use OUTPUT in Cambridge 9618.",
+    guideRef: 'Guide §5.1, p. 15',
+    fix: 'Replace WRITELN(x) with OUTPUT x',
+  },
+  IN: {
+    message: "Unknown call 'IN(...)'. Use INPUT <variable> in Cambridge 9618.",
+    guideRef: 'Guide §5.1, p. 15',
+    fix: 'Replace IN(x) with INPUT x',
+  },
+  GET: {
+    message: "Unknown call 'GET(...)'. Use INPUT <variable> in Cambridge 9618.",
+    guideRef: 'Guide §5.1, p. 15',
+    fix: 'Replace GET(x) with INPUT x',
+  },
+  SCAN: {
+    message: "Unknown call 'SCAN(...)'. Use INPUT <variable> in Cambridge 9618.",
+    guideRef: 'Guide §5.1, p. 15',
+    fix: 'Replace SCAN(x) with INPUT x',
+  },
+  READ: {
+    message: "Unknown call 'READ(...)'. Use INPUT <variable> or READFILE for text files.",
+    guideRef: 'Guide §5.1, §9.1',
+    fix: 'Use INPUT x (or READFILE "file.txt", x)',
+  },
+  LEN: {
+    message: "Unknown function 'LEN(...)'. Use LENGTH(...) in Cambridge 9618.",
+    guideRef: 'Guide §5.5, p. 16',
+    fix: 'Replace LEN(s) with LENGTH(s)',
+  },
+  SUBSTR: {
+    message: "Unknown function 'SUBSTR(...)'. Use MID(str, start, length) in Cambridge 9618.",
+    guideRef: 'Guide §5.5, p. 17',
+    fix: 'Replace SUBSTR(...) with MID(str, start, length)',
+  },
+  SUBSTRING: {
+    message: "Unknown function 'SUBSTRING(...)'. Use MID(str, start, length) in Cambridge 9618.",
+    guideRef: 'Guide §5.5, p. 17',
+    fix: 'Replace SUBSTRING(...) with MID(str, start, length)',
+  },
+  UPPER: {
+    message: "Unknown function 'UPPER(...)'. Use TO_UPPER(...) or UCASE(char).",
+    guideRef: 'Guide §5.5 & Insert',
+    fix: 'Replace UPPER(x) with TO_UPPER(x)',
+  },
+  TOUPPER: {
+    message: "Unknown function 'TOUPPER(...)'. Use TO_UPPER(...) or UCASE(char).",
+    guideRef: 'Guide §5.5 & Insert',
+    fix: 'Replace TOUPPER(x) with TO_UPPER(x)',
+  },
+  LOWER: {
+    message: "Unknown function 'LOWER(...)'. Use TO_LOWER(...) or LCASE(char).",
+    guideRef: 'Guide §5.5 & Insert',
+    fix: 'Replace LOWER(x) with TO_LOWER(x)',
+  },
+  TOLOWER: {
+    message: "Unknown function 'TOLOWER(...)'. Use TO_LOWER(...) or LCASE(char).",
+    guideRef: 'Guide §5.5 & Insert',
+    fix: 'Replace TOLOWER(x) with TO_LOWER(x)',
+  },
+  STR: {
+    message: "Unknown function 'STR(...)'. Use NUM_TO_STR(...) in Cambridge 9618.",
+    guideRef: 'Paper 2 Insert',
+    fix: 'Replace STR(n) with NUM_TO_STR(n)',
+  },
+};
+
+const TYPE_TYPO_HINTS: Record<string, string> = {
+  INT: 'INTEGER',
+  STR: 'STRING',
+  TEXT: 'STRING',
+  FLOAT: 'REAL',
+  DOUBLE: 'REAL',
+  DECIMAL: 'REAL',
+  BOOL: 'BOOLEAN',
+  CHARACTER: 'CHAR',
+  NUMBER: 'INTEGER or REAL',
+  VAR: 'INTEGER / REAL / STRING / CHAR / BOOLEAN / DATE',
+  ANY: 'INTEGER / REAL / STRING / CHAR / BOOLEAN / DATE',
+};
+
+const PRIMITIVE_TYPES = new Set(['INTEGER', 'REAL', 'CHAR', 'STRING', 'BOOLEAN', 'DATE']);
+
+function normalizeTypeName(t: TypeSpec): string {
+  if (t.kind === 'primitive') return t.name;
+  if (t.kind === 'array') return 'ARRAY';
+  return t.name;
+}
+
+function isNumericType(t: string | null): boolean {
+  return t === 'INTEGER' || t === 'REAL' || t === 'NUMBER';
+}
+
+function isStringLikeType(t: string | null): boolean {
+  return t === 'STRING' || t === 'CHAR';
+}
+
+function isPrimitiveType(t: string | null): boolean {
+  return t !== null && PRIMITIVE_TYPES.has(t);
+}
+
+function countLeadingSpaces(line: string): number {
+  let count = 0;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === ' ') count++;
+    else if (line[i] === '\t') count += 3;
+    else break;
+  }
+  return count;
+}
+
+function countStatements(stmts: Stmt[]): number {
+  let total = 0;
+  for (const s of stmts) {
+    total++;
+    if (s.kind === 'if') {
+      total += countStatements(s.thenBranch) + countStatements(s.elseBranch);
+    } else if (s.kind === 'case') {
+      for (const b of s.branches) total += countStatements(b.body);
+    } else if (s.kind === 'for' || s.kind === 'while' || s.kind === 'repeat' || s.kind === 'procedure' || s.kind === 'function') {
+      total += countStatements(s.body);
+    } else if (s.kind === 'class') {
+      for (const m of s.methods) total += countStatements(m.body);
+    }
+  }
+  return total;
+}
+
 export function lintPseudocode(source: string): LintReport {
   const issues: LintIssue[] = [];
   const seen = new Set<string>();
@@ -43,7 +229,12 @@ export function lintPseudocode(source: string): LintReport {
   const lines = source.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
   const { tokens } = tokenize(source);
 
-  // Rule 16: Python / JS syntax leaks (scan raw non-comment code lines)
+  const lineIndent = (lineNum: number): number => {
+    const raw = lines[lineNum - 1] ?? '';
+    return countLeadingSpaces(raw);
+  };
+
+  // Raw line-level checks: Python/JS leaks, ASCII arrow, ELSE IF style
   for (let i = 0; i < lines.length; i++) {
     const lineNum = i + 1;
     const raw = lines[i];
@@ -97,6 +288,17 @@ export function lintPseudocode(source: string): LintReport {
         )
       );
     }
+    if (/\bELSE\s+IF\b/i.test(codeOnly)) {
+      add(
+        makeIssue(
+          'else-if-style',
+          'warning',
+          lineNum,
+          "Cambridge 9618 does not have a combined 'ELSE IF' clause. Write ELSE on one line and a nested IF ... ENDIF inside it (or use CASE OF).",
+          'Guide §6.1, p. 18'
+        )
+      );
+    }
     if (/\.append\s*\(/.test(codeOnly)) {
       add(
         makeIssue(
@@ -132,8 +334,6 @@ export function lintPseudocode(source: string): LintReport {
         )
       );
     }
-
-    // Check ASCII arrow <-
     if (codeOnly.includes('<-')) {
       add(
         makeIssue(
@@ -148,7 +348,7 @@ export function lintPseudocode(source: string): LintReport {
     }
   }
 
-  // Token-level rules: Rule 1 (Uppercase keywords) & Rule 5 (Real literal formatting)
+  // Token-level rules: uppercase keywords, REAL literal format, string quotes
   for (const tok of tokens) {
     if (tok.type === 'KEYWORD' && tok.isUpper === false) {
       add(
@@ -191,37 +391,323 @@ export function lintPseudocode(source: string): LintReport {
   // AST-level Examiner Rules
   const { program, errors: parseErrors } = parsePseudocode(source);
   for (const pe of parseErrors) {
-    add(
-      makeIssue(
-        'syntax-error',
-        'error',
-        pe.line,
-        pe.message,
-        'Guide §1–§10'
-      )
-    );
+    add(makeIssue('syntax-error', 'error', pe.line, pe.message, 'Guide §1–§10'));
   }
+
+  const statementCount = countStatements(program.statements);
 
   const globalDeclared = new Set<string>();
   const globalConstants = new Set<string>();
+  const globalTypes = new Map<string, string>(); // lowercase var/const name -> type name
+  const globalArrayElemTypes = new Map<string, string>(); // lowercase array name -> element type name
   const enumValues = new Set<string>();
+  const enumTypeNames = new Set<string>();
+  const pointerTargets = new Map<string, string>(); // lowercase pointer TYPE name -> target type name
   const userTypeNames = new Set<string>();
+  const recordFieldTypes = new Map<string, Map<string, string>>(); // lowercase type/class name -> (lowercase field -> type name)
+  const classParents = new Map<string, string>(); // lowercase class -> lowercase parent
   const routineKinds = new Map<string, 'procedure' | 'function'>();
+  const routineArity = new Map<string, number>();
+  const routineReturnTypes = new Map<string, string>(); // lowercase function -> return type name
+  const classMethodReturnTypes = new Map<string, Map<string, string>>(); // lowercase class -> (lowercase method -> return type)
   const classNames = new Set<string>();
   const openFiles = new Map<string, number>();
 
-  // Pre-collect hoisted names
+  // Pre-collect hoisted names and type metadata
   for (const stmt of program.statements) {
-    if (stmt.kind === 'procedure') routineKinds.set(stmt.name.toLowerCase(), 'procedure');
-    if (stmt.kind === 'function') routineKinds.set(stmt.name.toLowerCase(), 'function');
-    if (stmt.kind === 'class') classNames.add(stmt.name.toLowerCase());
+    if (stmt.kind === 'procedure') {
+      routineKinds.set(stmt.name.toLowerCase(), 'procedure');
+      routineArity.set(stmt.name.toLowerCase(), stmt.params.length);
+    }
+    if (stmt.kind === 'function') {
+      routineKinds.set(stmt.name.toLowerCase(), 'function');
+      routineArity.set(stmt.name.toLowerCase(), stmt.params.length);
+      routineReturnTypes.set(stmt.name.toLowerCase(), normalizeTypeName(stmt.returnType));
+    }
+    if (stmt.kind === 'class') {
+      const cKey = stmt.name.toLowerCase();
+      classNames.add(cKey);
+      if (stmt.parentName) classParents.set(cKey, stmt.parentName.toLowerCase());
+      const fMap = new Map<string, string>();
+      for (const p of stmt.properties) {
+        fMap.set(p.name.toLowerCase(), normalizeTypeName(p.type));
+      }
+      recordFieldTypes.set(cKey, fMap);
+      const mMap = new Map<string, string>();
+      for (const m of stmt.methods) {
+        if (m.kind === 'function' && m.returnType) {
+          mMap.set(m.name.toLowerCase(), normalizeTypeName(m.returnType));
+        }
+      }
+      classMethodReturnTypes.set(cKey, mMap);
+    }
     if (stmt.kind === 'type') {
-      userTypeNames.add(stmt.def.name.toLowerCase());
+      const tKey = stmt.def.name.toLowerCase();
+      userTypeNames.add(tKey);
       if (stmt.def.kind === 'enum') {
+        enumTypeNames.add(tKey);
         stmt.def.values.forEach((v) => enumValues.add(v.toLowerCase()));
+      } else if (stmt.def.kind === 'pointer') {
+        pointerTargets.set(tKey, normalizeTypeName(stmt.def.targetType));
+      } else if (stmt.def.kind === 'record') {
+        const fMap = new Map<string, string>();
+        for (const f of stmt.def.fields) {
+          fMap.set(f.name.toLowerCase(), normalizeTypeName(f.type));
+        }
+        recordFieldTypes.set(tKey, fMap);
       }
     }
   }
+
+  const lookupMethodReturn = (classKey: string, methodKey: string): string | null => {
+    let cur: string | undefined = classKey;
+    const guard = new Set<string>();
+    while (cur && !guard.has(cur)) {
+      guard.add(cur);
+      const found = classMethodReturnTypes.get(cur)?.get(methodKey);
+      if (found) return found;
+      cur = classParents.get(cur);
+    }
+    return null;
+  };
+
+  const lookupFieldType = (ownerKey: string, fieldKey: string): string | null => {
+    let cur: string | undefined = ownerKey;
+    const guard = new Set<string>();
+    while (cur && !guard.has(cur)) {
+      guard.add(cur);
+      const found = recordFieldTypes.get(cur)?.get(fieldKey);
+      if (found) return found;
+      cur = classParents.get(cur);
+    }
+    return null;
+  };
+
+  const inferExprType = (
+    e: Expr,
+    scopeTypes: Map<string, string>,
+    scopeArrayElems: Map<string, string>
+  ): string | null => {
+    switch (e.kind) {
+      case 'literal':
+        switch (e.value.kind) {
+          case 'integer':
+            return 'INTEGER';
+          case 'real':
+            return 'REAL';
+          case 'char':
+            return 'CHAR';
+          case 'string':
+            return 'STRING';
+          case 'boolean':
+            return 'BOOLEAN';
+          case 'date':
+            return 'DATE';
+          default:
+            return null;
+        }
+      case 'ident': {
+        const lower = e.name.toLowerCase();
+        if (scopeTypes.has(lower)) return scopeTypes.get(lower)!;
+        if (globalTypes.has(lower)) return globalTypes.get(lower)!;
+        if (enumValues.has(lower)) return 'ENUM';
+        return null;
+      }
+      case 'index': {
+        if (e.target.kind === 'ident') {
+          const lower = e.target.name.toLowerCase();
+          return scopeArrayElems.get(lower) ?? globalArrayElemTypes.get(lower) ?? null;
+        }
+        return null;
+      }
+      case 'deref': {
+        const ptrType = inferExprType(e.operand, scopeTypes, scopeArrayElems);
+        if (ptrType) {
+          return pointerTargets.get(ptrType.toLowerCase()) ?? null;
+        }
+        return null;
+      }
+      case 'member': {
+        const ownerType = inferExprType(e.target, scopeTypes, scopeArrayElems);
+        if (ownerType) {
+          return lookupFieldType(ownerType.toLowerCase(), e.member.toLowerCase());
+        }
+        return null;
+      }
+      case 'new':
+        return e.className;
+      case 'unary': {
+        if (e.op === 'NOT') return 'BOOLEAN';
+        if (e.op === '-' || e.op === '+') return inferExprType(e.operand, scopeTypes, scopeArrayElems);
+        return null;
+      }
+      case 'binary': {
+        if (e.op === '&') return 'STRING';
+        if (e.op === '/') return 'REAL';
+        if (e.op === 'DIV' || e.op === 'MOD') return 'INTEGER';
+        if (['=', '<>', '<', '<=', '>', '>=', 'AND', 'OR', 'IN'].includes(e.op)) return 'BOOLEAN';
+        const l = inferExprType(e.left, scopeTypes, scopeArrayElems);
+        const r = inferExprType(e.right, scopeTypes, scopeArrayElems);
+        if (e.op === '+' || e.op === '-' || e.op === '*') {
+          if (e.op === '+' && l && enumTypeNames.has(l.toLowerCase()) && r === 'INTEGER') return l;
+          if (l === 'REAL' || r === 'REAL') return 'REAL';
+          if (l === 'INTEGER' && r === 'INTEGER') return 'INTEGER';
+          if (isNumericType(l) && isNumericType(r)) return 'NUMBER';
+        }
+        return null;
+      }
+      case 'call': {
+        if (e.callee.kind === 'ident') {
+          const u = e.callee.name.toUpperCase();
+          const lower = e.callee.name.toLowerCase();
+          if (routineReturnTypes.has(lower)) return routineReturnTypes.get(lower)!;
+          switch (u) {
+            case 'LENGTH':
+            case 'ASC':
+            case 'INT':
+            case 'DIV':
+            case 'MOD':
+            case 'DAY':
+            case 'MONTH':
+            case 'YEAR':
+            case 'DAYINDEX':
+              return 'INTEGER';
+            case 'RAND':
+              return 'REAL';
+            case 'RIGHT':
+            case 'LEFT':
+            case 'MID':
+            case 'NUM_TO_STR':
+              return 'STRING';
+            case 'LCASE':
+            case 'UCASE':
+            case 'CHR':
+              return 'CHAR';
+            case 'TO_UPPER':
+            case 'TO_LOWER':
+              return e.args[0] ? inferExprType(e.args[0], scopeTypes, scopeArrayElems) ?? 'STRING' : 'STRING';
+            case 'STR_TO_NUM':
+              if (e.args[0]?.kind === 'literal' && e.args[0].value.kind === 'string') {
+                return e.args[0].value.value.includes('.') ? 'REAL' : 'INTEGER';
+              }
+              return 'NUMBER';
+            case 'IS_NUM':
+            case 'EOF':
+              return 'BOOLEAN';
+            case 'SETDATE':
+            case 'TODAY':
+              return 'DATE';
+          }
+        } else if (e.callee.kind === 'member') {
+          const ownerType = inferExprType(e.callee.target, scopeTypes, scopeArrayElems);
+          if (ownerType) {
+            return lookupMethodReturn(ownerType.toLowerCase(), e.callee.member.toLowerCase());
+          }
+        }
+        return null;
+      }
+      default:
+        return null;
+    }
+  };
+
+  const isEnumType = (t: string | null): boolean =>
+    t !== null && (t === 'ENUM' || enumTypeNames.has(t.toLowerCase()));
+
+  const validateTypeSpec = (type: TypeSpec, line: number) => {
+    if (type.kind === 'array') {
+      validateTypeSpec(type.elementType, line);
+      return;
+    }
+    if (type.kind === 'named') {
+      const lower = type.name.toLowerCase();
+      if (!userTypeNames.has(lower) && !classNames.has(lower)) {
+        const hint = TYPE_TYPO_HINTS[type.name.toUpperCase()];
+        add(
+          makeIssue(
+            'unknown-type',
+            'error',
+            line,
+            hint
+              ? `Unknown data type '${type.name}'. Did you mean ${hint}?`
+              : `Unknown data type '${type.name}'. Define it with TYPE or CLASS first, or use a built-in type.`,
+            'Guide §2.1, p. 7 & §4.1, p. 12',
+            hint ? `Replace '${type.name}' with ${hint}` : undefined
+          )
+        );
+      }
+    }
+  };
+
+  const checkUnknownCall = (calleeName: string, line: number, argCount: number) => {
+    const upper = calleeName.toUpperCase();
+    const lower = calleeName.toLowerCase();
+    const userKind = routineKinds.get(lower);
+
+    if (userKind) {
+      const expected = routineArity.get(lower);
+      if (expected !== undefined && argCount !== expected) {
+        add(
+          makeIssue(
+            'wrong-arg-count',
+            'error',
+            line,
+            `'${calleeName}' expects ${expected} argument(s), got ${argCount}.`,
+            'Guide §8.1–§8.2, pp. 22–23'
+          )
+        );
+      }
+      return;
+    }
+
+    if (BUILTIN_FUNCTIONS.has(upper)) {
+      const expected = BUILTIN_ARITY[upper];
+      if (expected !== undefined && argCount !== expected) {
+        add(
+          makeIssue(
+            'wrong-arg-count',
+            'error',
+            line,
+            `Built-in function '${upper}' expects ${expected} argument(s), got ${argCount}.`,
+            'Guide §5.5–§5.6 & Insert'
+          )
+        );
+      }
+      return;
+    }
+
+    const typo = CALL_TYPO_HINTS[upper];
+    add(
+      makeIssue(
+        'undefined-subroutine',
+        'error',
+        line,
+        typo ? typo.message : `Subroutine or function '${calleeName}(...)' is not defined in Cambridge 9618.`,
+        typo ? typo.guideRef : 'Guide §8, pp. 22–24',
+        typo ? typo.fix : `Check spelling or define PROCEDURE/FUNCTION '${calleeName}'.`
+      )
+    );
+  };
+
+  const checkBlockIndentation = (headerLine: number, body: Stmt[], blockLabel: string) => {
+    const headerIndent = lineIndent(headerLine);
+    for (const child of body) {
+      const childLine = child.line;
+      if (childLine > headerLine && lineIndent(childLine) <= headerIndent) {
+        add(
+          makeIssue(
+            'indentation-style',
+            'warning',
+            childLine,
+            `Statements inside ${blockLabel} should be indented (3 spaces recommended).`,
+            'Guide §1.2, p. 5',
+            `Indent line ${childLine} by 3 spaces inside ${blockLabel}.`
+          )
+        );
+        break; // Report once per block to stay helpful, not noisy
+      }
+    }
+  };
 
   // Helper to check if a block contains a RETURN statement
   const containsReturn = (stmts: Stmt[]): boolean => {
@@ -245,47 +731,205 @@ export function lintPseudocode(source: string): LintReport {
     return false;
   };
 
-  const inspectExpr = (e: Expr, declaredScope: Set<string>, inClass = false) => {
+  const inspectExpr = (
+    e: Expr,
+    declaredScope: Set<string>,
+    scopeTypes: Map<string, string>,
+    scopeArrayElems: Map<string, string>,
+    inClass = false
+  ) => {
     if (e.kind === 'binary') {
-      // Rule 6: String concatenation with '+' instead of '&'
-      if (e.op === '+' && (looksStringExpr(e.left) || looksStringExpr(e.right))) {
-        add(
-          makeIssue(
-            'string-concat-operator',
-            'error',
-            e.line,
-            "Use '&' to concatenate strings in Cambridge 9618 pseudocode, not '+'.",
-            'Guide §5.5, p. 17',
-            "Replace '+' with '&'"
-          )
-        );
+      const lt = inferExprType(e.left, scopeTypes, scopeArrayElems);
+      const rt = inferExprType(e.right, scopeTypes, scopeArrayElems);
+
+      if (e.op === '&') {
+        const badLeft = lt !== null && !isStringLikeType(lt);
+        const badRight = rt !== null && !isStringLikeType(rt);
+        if (badLeft || badRight) {
+          add(
+            makeIssue(
+              'type-mismatch',
+              'error',
+              e.line,
+              `Operator '&' requires STRING or CHAR operands (got ${lt ?? 'UNKNOWN'} & ${rt ?? 'UNKNOWN'}). Use NUM_TO_STR() to convert numbers, or comma-separate values in OUTPUT.`,
+              'Guide §5.5, p. 17',
+              'Use comma separation in OUTPUT (e.g. OUTPUT Name, " ", Amount) or wrap numbers in NUM_TO_STR(...).'
+            )
+          );
+        }
+      } else if (e.op === '+') {
+        if (isStringLikeType(lt) || isStringLikeType(rt)) {
+          add(
+            makeIssue(
+              'string-concat-operator',
+              'error',
+              e.line,
+              "Use '&' to concatenate strings in Cambridge 9618 pseudocode, not '+'.",
+              'Guide §5.5, p. 17',
+              "Replace '+' with '&'"
+            )
+          );
+        } else if (
+          (lt !== null && !isNumericType(lt) && !isEnumType(lt)) ||
+          (rt !== null && !isNumericType(rt) && !(isEnumType(lt) && rt === 'INTEGER'))
+        ) {
+          add(
+            makeIssue(
+              'type-mismatch',
+              'error',
+              e.line,
+              `Operator '+' is invalid for ${lt ?? 'UNKNOWN'} and ${rt ?? 'UNKNOWN'}.`,
+              'Guide §5.2, p. 15'
+            )
+          );
+        }
+      } else if (e.op === '-' || e.op === '*' || e.op === '/') {
+        if ((lt !== null && !isNumericType(lt)) || (rt !== null && !isNumericType(rt))) {
+          add(
+            makeIssue(
+              'type-mismatch',
+              'error',
+              e.line,
+              `Operator '${e.op}' requires numeric operands (got ${lt ?? 'UNKNOWN'} and ${rt ?? 'UNKNOWN'}).`,
+              'Guide §5.2, p. 15'
+            )
+          );
+        }
+      } else if (e.op === 'DIV' || e.op === 'MOD') {
+        const badL = lt !== null && lt !== 'INTEGER' && lt !== 'NUMBER';
+        const badR = rt !== null && rt !== 'INTEGER' && rt !== 'NUMBER';
+        if (badL || badR) {
+          add(
+            makeIssue(
+              'type-mismatch',
+              'error',
+              e.line,
+              `Operator '${e.op}' requires INTEGER operands (got ${lt ?? 'UNKNOWN'} and ${rt ?? 'UNKNOWN'}).`,
+              'Guide §5.2, p. 15'
+            )
+          );
+        }
+      } else if (e.op === 'AND' || e.op === 'OR') {
+        if ((lt !== null && lt !== 'BOOLEAN') || (rt !== null && rt !== 'BOOLEAN')) {
+          add(
+            makeIssue(
+              'type-mismatch',
+              'error',
+              e.line,
+              `Logic operator '${e.op}' requires BOOLEAN operands (got ${lt ?? 'UNKNOWN'} and ${rt ?? 'UNKNOWN'}).`,
+              'Guide §5.4, p. 16'
+            )
+          );
+        }
       }
-      inspectExpr(e.left, declaredScope, inClass);
-      inspectExpr(e.right, declaredScope, inClass);
+
+      inspectExpr(e.left, declaredScope, scopeTypes, scopeArrayElems, inClass);
+      inspectExpr(e.right, declaredScope, scopeTypes, scopeArrayElems, inClass);
     } else if (e.kind === 'unary') {
-      inspectExpr(e.operand, declaredScope, inClass);
+      if (e.op === 'NOT') {
+        const ot = inferExprType(e.operand, scopeTypes, scopeArrayElems);
+        if (ot !== null && ot !== 'BOOLEAN') {
+          add(
+            makeIssue(
+              'type-mismatch',
+              'error',
+              e.line,
+              `Logic operator 'NOT' requires a BOOLEAN operand (got ${ot}).`,
+              'Guide §5.4, p. 16'
+            )
+          );
+        }
+      }
+      inspectExpr(e.operand, declaredScope, scopeTypes, scopeArrayElems, inClass);
     } else if (e.kind === 'deref') {
-      inspectExpr(e.operand, declaredScope, inClass);
+      inspectExpr(e.operand, declaredScope, scopeTypes, scopeArrayElems, inClass);
     } else if (e.kind === 'index') {
-      inspectExpr(e.target, declaredScope, inClass);
-      e.indices.forEach((idx) => inspectExpr(idx, declaredScope, inClass));
+      inspectExpr(e.target, declaredScope, scopeTypes, scopeArrayElems, inClass);
+      e.indices.forEach((idx) => inspectExpr(idx, declaredScope, scopeTypes, scopeArrayElems, inClass));
     } else if (e.kind === 'member') {
-      inspectExpr(e.target, declaredScope, inClass);
+      inspectExpr(e.target, declaredScope, scopeTypes, scopeArrayElems, inClass);
     } else if (e.kind === 'call') {
       if (e.callee.kind === 'ident') {
         const lower = e.callee.name.toLowerCase();
         const upper = e.callee.name.toUpperCase();
-        if (routineKinds.get(lower) === 'procedure') {
+        const rKind = routineKinds.get(lower);
+
+        if (rKind === 'procedure') {
           add(
             makeIssue(
-              'missing-call-keyword',
-              'warning',
+              'procedure-in-expression',
+              'error',
               e.line,
-              `PROCEDURE '${e.callee.name}' should be invoked using CALL ${e.callee.name}(...).`,
+              `PROCEDURE '${e.callee.name}' does not return a value — invoke it with CALL ${e.callee.name}(...).`,
               'Guide §8.1, p. 22'
             )
           );
         }
+
+        const alreadyPythonLeak =
+          (upper === 'PRINT' || upper === 'LEN') &&
+          seen.has(`python-leak:${e.line}`);
+        if (!alreadyPythonLeak) {
+          checkUnknownCall(e.callee.name, e.line, e.args.length);
+        }
+
+        // Static type checks for official built-in functions
+        if (BUILTIN_FUNCTIONS.has(upper) && !rKind) {
+          const argTypes = e.args.map((a) => inferExprType(a, scopeTypes, scopeArrayElems));
+          if (['LENGTH', 'LEFT', 'RIGHT', 'MID', 'TO_UPPER', 'TO_LOWER', 'STR_TO_NUM', 'IS_NUM'].includes(upper)) {
+            if (argTypes[0] !== null && !isStringLikeType(argTypes[0])) {
+              add(
+                makeIssue(
+                  'type-mismatch',
+                  'error',
+                  e.line,
+                  `Function '${upper}' expects a STRING or CHAR argument, got ${argTypes[0]}.`,
+                  'Guide §5.5 & Insert'
+                )
+              );
+            }
+            if ((upper === 'LEFT' || upper === 'RIGHT') && argTypes[1] !== null && argTypes[1] !== 'INTEGER' && argTypes[1] !== 'NUMBER') {
+              add(makeIssue('type-mismatch', 'error', e.line, `Function '${upper}' expects an INTEGER length, got ${argTypes[1]}.`, 'Guide §5.5 & Insert'));
+            }
+            if (upper === 'MID') {
+              if (argTypes[1] !== null && argTypes[1] !== 'INTEGER' && argTypes[1] !== 'NUMBER') {
+                add(makeIssue('type-mismatch', 'error', e.line, `MID start position must be INTEGER, got ${argTypes[1]}.`, 'Guide §5.5, p. 17'));
+              }
+              if (argTypes[2] !== null && argTypes[2] !== 'INTEGER' && argTypes[2] !== 'NUMBER') {
+                add(makeIssue('type-mismatch', 'error', e.line, `MID length must be INTEGER, got ${argTypes[2]}.`, 'Guide §5.5, p. 17'));
+              }
+            }
+          } else if (upper === 'LCASE' || upper === 'UCASE' || upper === 'ASC') {
+            const isMultiCharLit = e.args[0]?.kind === 'literal' && e.args[0].value.kind === 'string' && e.args[0].value.value.length !== 1;
+            if (argTypes[0] === 'STRING' && (isMultiCharLit || e.args[0]?.kind !== 'literal')) {
+              const sug = upper === 'LCASE' ? 'TO_LOWER' : upper === 'UCASE' ? 'TO_UPPER' : 'single CHAR';
+              add(
+                makeIssue(
+                  'type-mismatch',
+                  'error',
+                  e.line,
+                  `Function '${upper}' expects a single CHAR, got STRING.${upper !== 'ASC' ? ` Use ${sug} for full strings.` : ''}`,
+                  'Guide §5.5, p. 17'
+                )
+              );
+            } else if (argTypes[0] !== null && argTypes[0] !== 'CHAR' && argTypes[0] !== 'STRING') {
+              add(makeIssue('type-mismatch', 'error', e.line, `Function '${upper}' expects a CHAR argument, got ${argTypes[0]}.`, 'Guide §5.5, p. 17'));
+            }
+          } else if (upper === 'NUM_TO_STR' || upper === 'INT') {
+            if (argTypes[0] !== null && !isNumericType(argTypes[0])) {
+              add(makeIssue('type-mismatch', 'error', e.line, `Function '${upper}' expects a numeric argument (INTEGER/REAL), got ${argTypes[0]}.`, 'Guide §5.6 & Insert'));
+            }
+          } else if (upper === 'RAND' || upper === 'CHR') {
+            if (argTypes[0] !== null && argTypes[0] !== 'INTEGER' && argTypes[0] !== 'NUMBER') {
+              add(makeIssue('type-mismatch', 'error', e.line, `Function '${upper}' expects an INTEGER argument, got ${argTypes[0]}.`, 'Guide §5.6 & Insert'));
+            }
+          } else if (['DAY', 'MONTH', 'YEAR', 'DAYINDEX'].includes(upper)) {
+            if (argTypes[0] !== null && argTypes[0] !== 'DATE') {
+              add(makeIssue('type-mismatch', 'error', e.line, `Function '${upper}' expects a DATE argument, got ${argTypes[0]}.`, 'Paper 2 Insert'));
+            }
+          }
+        }
+
         if (BUILTIN_FUNCTIONS.has(upper) && e.callee.name !== upper) {
           add(
             makeIssue(
@@ -298,11 +942,22 @@ export function lintPseudocode(source: string): LintReport {
           );
         }
       } else {
-        inspectExpr(e.callee, declaredScope, inClass);
+        inspectExpr(e.callee, declaredScope, scopeTypes, scopeArrayElems, inClass);
       }
-      e.args.forEach((a) => inspectExpr(a, declaredScope, inClass));
+      e.args.forEach((a) => inspectExpr(a, declaredScope, scopeTypes, scopeArrayElems, inClass));
     } else if (e.kind === 'new') {
-      e.args.forEach((a) => inspectExpr(a, declaredScope, inClass));
+      if (!classNames.has(e.className.toLowerCase())) {
+        add(
+          makeIssue(
+            'unknown-type',
+            'error',
+            e.line,
+            `Class '${e.className}' is not defined.`,
+            'Guide §10.2, p. 29'
+          )
+        );
+      }
+      e.args.forEach((a) => inspectExpr(a, declaredScope, scopeTypes, scopeArrayElems, inClass));
     } else if (e.kind === 'ident') {
       const lower = e.name.toLowerCase();
       if (
@@ -329,12 +984,46 @@ export function lintPseudocode(source: string): LintReport {
     }
   };
 
-  const inspectStmt = (stmt: Stmt, scope: Set<string>, inClass = false, isTopLevel = false) => {
+  const isAssignable = (targetType: string, valueType: string, valueExpr: Expr): boolean => {
+    if (targetType === valueType) return true;
+    if (targetType === 'REAL' && (valueType === 'INTEGER' || valueType === 'NUMBER')) return true;
+    if (targetType === 'INTEGER' && valueType === 'NUMBER') return true;
+    if (targetType === 'STRING' && valueType === 'CHAR') return true;
+    if (targetType === 'CHAR' && valueType === 'STRING') {
+      if (valueExpr.kind === 'literal' && valueExpr.value.kind === 'string') {
+        return valueExpr.value.value.length === 1;
+      }
+      return true;
+    }
+    if (isEnumType(targetType) && valueType === 'ENUM') return true;
+    return false;
+  };
+
+  const inspectStmt = (
+    stmt: Stmt,
+    scope: Set<string>,
+    constants: Set<string>,
+    scopeTypes: Map<string, string>,
+    scopeArrayElems: Map<string, string>,
+    inClass = false,
+    isTopLevel = false
+  ) => {
     switch (stmt.kind) {
       case 'declare': {
+        validateTypeSpec(stmt.type, stmt.line);
+        const tName = normalizeTypeName(stmt.type);
+        const elemName = stmt.type.kind === 'array' ? normalizeTypeName(stmt.type.elementType) : null;
         for (const name of stmt.names) {
-          if (isTopLevel) globalDeclared.add(name.toLowerCase());
-          else scope.add(name.toLowerCase());
+          const lower = name.toLowerCase();
+          if (isTopLevel) {
+            globalDeclared.add(lower);
+            globalTypes.set(lower, tName);
+            if (elemName) globalArrayElemTypes.set(lower, elemName);
+          } else {
+            scope.add(lower);
+            scopeTypes.set(lower, tName);
+            if (elemName) scopeArrayElems.set(lower, elemName);
+          }
         }
         break;
       }
@@ -350,20 +1039,43 @@ export function lintPseudocode(source: string): LintReport {
             )
           );
         }
-        if (isTopLevel) globalConstants.add(stmt.name.toLowerCase());
-        else scope.add(stmt.name.toLowerCase());
+        const lower = stmt.name.toLowerCase();
+        const inferred = inferExprType(stmt.value, scopeTypes, scopeArrayElems);
+        if (isTopLevel) {
+          globalConstants.add(lower);
+          if (inferred) globalTypes.set(lower, inferred);
+        } else {
+          constants.add(lower);
+          if (inferred) scopeTypes.set(lower, inferred);
+        }
         break;
       }
       case 'defineSet': {
-        if (isTopLevel) globalDeclared.add(stmt.name.toLowerCase());
-        else scope.add(stmt.name.toLowerCase());
-        stmt.elements.forEach((el) => inspectExpr(el, scope, inClass));
+        const lower = stmt.name.toLowerCase();
+        if (isTopLevel) {
+          globalDeclared.add(lower);
+          globalTypes.set(lower, stmt.setType);
+        } else {
+          scope.add(lower);
+          scopeTypes.set(lower, stmt.setType);
+        }
+        stmt.elements.forEach((el) => inspectExpr(el, scope, scopeTypes, scopeArrayElems, inClass));
         break;
       }
       case 'assign': {
         if (stmt.target.kind === 'ident') {
           const lower = stmt.target.name.toLowerCase();
-          if (!inClass && !scope.has(lower) && !globalDeclared.has(lower) && !globalConstants.has(lower)) {
+          if (constants.has(lower) || globalConstants.has(lower)) {
+            add(
+              makeIssue(
+                'constant-reassign',
+                'error',
+                stmt.line,
+                `Cannot reassign CONSTANT '${stmt.target.name}'. Constants cannot be modified after declaration.`,
+                'Guide §2.5, p. 8'
+              )
+            );
+          } else if (!inClass && !scope.has(lower) && !globalDeclared.has(lower)) {
             add(
               makeIssue(
                 'undeclared-variable',
@@ -374,14 +1086,28 @@ export function lintPseudocode(source: string): LintReport {
                 `Add: DECLARE ${stmt.target.name} : <DATA TYPE>`
               )
             );
-            // Add to scope so we don't spam repeated warnings on every usage
             if (isTopLevel) globalDeclared.add(lower);
             else scope.add(lower);
           }
         } else {
-          inspectExpr(stmt.target, scope, inClass);
+          inspectExpr(stmt.target, scope, scopeTypes, scopeArrayElems, inClass);
         }
-        inspectExpr(stmt.value, scope, inClass);
+        inspectExpr(stmt.value, scope, scopeTypes, scopeArrayElems, inClass);
+
+        // Static assignment type check
+        const tType = inferExprType(stmt.target, scopeTypes, scopeArrayElems);
+        const vType = inferExprType(stmt.value, scopeTypes, scopeArrayElems);
+        if (tType && vType && isPrimitiveType(tType) && !isAssignable(tType, vType, stmt.value)) {
+          add(
+            makeIssue(
+              'type-mismatch',
+              'error',
+              stmt.line,
+              `Type mismatch: cannot assign ${vType} to ${tType}.`,
+              'Guide §2.6, p. 9'
+            )
+          );
+        }
         break;
       }
       case 'sliceAssign': {
@@ -397,21 +1123,59 @@ export function lintPseudocode(source: string): LintReport {
         break;
       }
       case 'input': {
-        inspectExpr(stmt.target, scope, inClass);
+        if (stmt.target.kind === 'ident') {
+          const lower = stmt.target.name.toLowerCase();
+          if (constants.has(lower) || globalConstants.has(lower)) {
+            add(
+              makeIssue(
+                'constant-reassign',
+                'error',
+                stmt.line,
+                `Cannot read INPUT into CONSTANT '${stmt.target.name}'.`,
+                'Guide §2.5, p. 8'
+              )
+            );
+          }
+        }
+        inspectExpr(stmt.target, scope, scopeTypes, scopeArrayElems, inClass);
         break;
       }
       case 'output': {
-        stmt.values.forEach((v) => inspectExpr(v, scope, inClass));
+        stmt.values.forEach((v) => inspectExpr(v, scope, scopeTypes, scopeArrayElems, inClass));
         break;
       }
       case 'if': {
-        inspectExpr(stmt.condition, scope, inClass);
-        stmt.thenBranch.forEach((s) => inspectStmt(s, scope, inClass));
-        stmt.elseBranch.forEach((s) => inspectStmt(s, scope, inClass));
+        const condT = inferExprType(stmt.condition, scopeTypes, scopeArrayElems);
+        if (condT !== null && condT !== 'BOOLEAN') {
+          add(
+            makeIssue(
+              'type-mismatch',
+              'error',
+              stmt.line,
+              `IF condition must be BOOLEAN (got ${condT}).`,
+              'Guide §6.1, p. 18'
+            )
+          );
+        }
+        inspectExpr(stmt.condition, scope, scopeTypes, scopeArrayElems, inClass);
+        checkBlockIndentation(stmt.line, stmt.thenBranch, 'IF');
+        stmt.thenBranch.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
+        if (stmt.elseBranch.length > 0 && !(stmt.elseBranch.length === 1 && stmt.elseBranch[0].kind === 'if' && lines[stmt.elseBranch[0].line - 1]?.match(/\bELSE\s+IF\b/i))) {
+          const lastThenLine = stmt.thenBranch.length > 0 ? stmt.thenBranch[stmt.thenBranch.length - 1].line : stmt.line;
+          let elseLine = lastThenLine;
+          for (let ln = lastThenLine + 1; ln < stmt.elseBranch[0].line; ln++) {
+            if (/^\s*ELSE\b/i.test(lines[ln - 1] ?? '')) {
+              elseLine = ln;
+              break;
+            }
+          }
+          checkBlockIndentation(elseLine, stmt.elseBranch, 'ELSE');
+        }
+        stmt.elseBranch.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
         break;
       }
       case 'case': {
-        inspectExpr(stmt.expr, scope, inClass);
+        inspectExpr(stmt.expr, scope, scopeTypes, scopeArrayElems, inClass);
         stmt.branches.forEach((b, idx) => {
           if (b.kind === 'otherwise' && idx !== stmt.branches.length - 1) {
             add(
@@ -424,9 +1188,9 @@ export function lintPseudocode(source: string): LintReport {
               )
             );
           }
-          if (b.value) inspectExpr(b.value, scope, inClass);
-          if (b.rangeEnd) inspectExpr(b.rangeEnd, scope, inClass);
-          b.body.forEach((s) => inspectStmt(s, scope, inClass));
+          if (b.value) inspectExpr(b.value, scope, scopeTypes, scopeArrayElems, inClass);
+          if (b.rangeEnd) inspectExpr(b.rangeEnd, scope, scopeTypes, scopeArrayElems, inClass);
+          b.body.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
         });
         break;
       }
@@ -444,6 +1208,7 @@ export function lintPseudocode(source: string): LintReport {
             )
           );
           scope.add(lower);
+          scopeTypes.set(lower, 'INTEGER');
         }
         if (stmt.usedEndFor) {
           add(
@@ -477,15 +1242,21 @@ export function lintPseudocode(source: string): LintReport {
             )
           );
         }
-        inspectExpr(stmt.start, scope, inClass);
-        inspectExpr(stmt.end, scope, inClass);
-        if (stmt.step) inspectExpr(stmt.step, scope, inClass);
-        stmt.body.forEach((s) => inspectStmt(s, scope, inClass));
+        inspectExpr(stmt.start, scope, scopeTypes, scopeArrayElems, inClass);
+        inspectExpr(stmt.end, scope, scopeTypes, scopeArrayElems, inClass);
+        if (stmt.step) inspectExpr(stmt.step, scope, scopeTypes, scopeArrayElems, inClass);
+        checkBlockIndentation(stmt.line, stmt.body, 'FOR');
+        stmt.body.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
         break;
       }
       case 'repeat': {
-        stmt.body.forEach((s) => inspectStmt(s, scope, inClass));
-        inspectExpr(stmt.until, scope, inClass);
+        checkBlockIndentation(stmt.line, stmt.body, 'REPEAT');
+        stmt.body.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
+        const untilT = inferExprType(stmt.until, scopeTypes, scopeArrayElems);
+        if (untilT !== null && untilT !== 'BOOLEAN') {
+          add(makeIssue('type-mismatch', 'error', stmt.endLine, `UNTIL condition must be BOOLEAN (got ${untilT}).`, 'Guide §7.2, p. 21'));
+        }
+        inspectExpr(stmt.until, scope, scopeTypes, scopeArrayElems, inClass);
         break;
       }
       case 'while': {
@@ -501,20 +1272,43 @@ export function lintPseudocode(source: string): LintReport {
             )
           );
         }
-        inspectExpr(stmt.condition, scope, inClass);
-        stmt.body.forEach((s) => inspectStmt(s, scope, inClass));
+        const whileT = inferExprType(stmt.condition, scopeTypes, scopeArrayElems);
+        if (whileT !== null && whileT !== 'BOOLEAN') {
+          add(makeIssue('type-mismatch', 'error', stmt.line, `WHILE condition must be BOOLEAN (got ${whileT}).`, 'Guide §7.3, p. 21'));
+        }
+        inspectExpr(stmt.condition, scope, scopeTypes, scopeArrayElems, inClass);
+        checkBlockIndentation(stmt.line, stmt.body, 'WHILE');
+        stmt.body.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
         break;
       }
       case 'procedure': {
         const local = new Set<string>(scope);
-        stmt.params.forEach((p) => local.add(p.name.toLowerCase()));
-        stmt.body.forEach((s) => inspectStmt(s, local, inClass));
+        const localConsts = new Set<string>(constants);
+        const localTypes = new Map<string, string>(scopeTypes);
+        const localArrElems = new Map<string, string>(scopeArrayElems);
+        stmt.params.forEach((p) => {
+          validateTypeSpec(p.type, p.line);
+          const pk = p.name.toLowerCase();
+          local.add(pk);
+          localTypes.set(pk, normalizeTypeName(p.type));
+          if (p.type.kind === 'array') localArrElems.set(pk, normalizeTypeName(p.type.elementType));
+        });
+        checkBlockIndentation(stmt.line, stmt.body, 'PROCEDURE');
+        stmt.body.forEach((s) => inspectStmt(s, local, localConsts, localTypes, localArrElems, inClass));
         break;
       }
       case 'function': {
+        validateTypeSpec(stmt.returnType, stmt.line);
         const local = new Set<string>(scope);
+        const localConsts = new Set<string>(constants);
+        const localTypes = new Map<string, string>(scopeTypes);
+        const localArrElems = new Map<string, string>(scopeArrayElems);
         stmt.params.forEach((p) => {
-          local.add(p.name.toLowerCase());
+          validateTypeSpec(p.type, p.line);
+          const pk = p.name.toLowerCase();
+          local.add(pk);
+          localTypes.set(pk, normalizeTypeName(p.type));
+          if (p.type.kind === 'array') localArrElems.set(pk, normalizeTypeName(p.type.elementType));
           if (p.passBy === 'BYREF') {
             add(
               makeIssue(
@@ -538,22 +1332,40 @@ export function lintPseudocode(source: string): LintReport {
             )
           );
         }
-        stmt.body.forEach((s) => inspectStmt(s, local, inClass));
+        checkBlockIndentation(stmt.line, stmt.body, 'FUNCTION');
+        stmt.body.forEach((s) => inspectStmt(s, local, localConsts, localTypes, localArrElems, inClass));
         break;
       }
       case 'call': {
         if (stmt.callee.kind === 'ident') {
+          const upper = stmt.callee.name.toUpperCase();
           const rKind = routineKinds.get(stmt.callee.name.toLowerCase());
-          if (rKind === 'function' && stmt.hasCallKeyword) {
-            add(
-              makeIssue(
-                'call-on-function',
-                'error',
-                stmt.line,
-                `Do NOT use CALL when invoking FUNCTION '${stmt.callee.name}'. Call functions as part of an expression.`,
-                'Guide §8.2, p. 23'
-              )
-            );
+          const alreadyPythonLeak =
+            (upper === 'PRINT' || upper === 'LEN') &&
+            seen.has(`python-leak:${stmt.line}`);
+
+          if (rKind === 'function') {
+            if (stmt.hasCallKeyword) {
+              add(
+                makeIssue(
+                  'call-on-function',
+                  'error',
+                  stmt.line,
+                  `Do NOT use CALL when invoking FUNCTION '${stmt.callee.name}'. Call functions as part of an expression.`,
+                  'Guide §8.2, p. 23'
+                )
+              );
+            } else {
+              add(
+                makeIssue(
+                  'function-as-statement',
+                  'error',
+                  stmt.line,
+                  `FUNCTION '${stmt.callee.name}' returns a value and cannot be called as a standalone statement. Assign or OUTPUT its result.`,
+                  'Guide §8.2, p. 23'
+                )
+              );
+            }
           } else if (rKind === 'procedure' && !stmt.hasCallKeyword) {
             add(
               makeIssue(
@@ -564,60 +1376,103 @@ export function lintPseudocode(source: string): LintReport {
                 'Guide §8.1, p. 22'
               )
             );
+          } else if (BUILTIN_FUNCTIONS.has(upper) && !rKind) {
+            add(
+              makeIssue(
+                'function-as-statement',
+                'error',
+                stmt.line,
+                `Built-in function '${upper}(...)' returns a value and cannot be used as a standalone statement.`,
+                'Guide §8.2, p. 23'
+              )
+            );
+          }
+
+          if (!alreadyPythonLeak) {
+            checkUnknownCall(stmt.callee.name, stmt.line, stmt.args.length);
           }
         }
-        stmt.args.forEach((a) => inspectExpr(a, scope, inClass));
+        stmt.args.forEach((a) => inspectExpr(a, scope, scopeTypes, scopeArrayElems, inClass));
         break;
       }
       case 'return': {
-        if (stmt.value) inspectExpr(stmt.value, scope, inClass);
+        if (stmt.value) inspectExpr(stmt.value, scope, scopeTypes, scopeArrayElems, inClass);
         break;
       }
       case 'openfile': {
         if (stmt.file.kind === 'literal' && stmt.file.value.kind === 'string') {
           openFiles.set(stmt.file.value.value.toLowerCase(), stmt.line);
         }
-        inspectExpr(stmt.file, scope, inClass);
+        inspectExpr(stmt.file, scope, scopeTypes, scopeArrayElems, inClass);
         break;
       }
       case 'closefile': {
         if (stmt.file.kind === 'literal' && stmt.file.value.kind === 'string') {
           openFiles.delete(stmt.file.value.value.toLowerCase());
         }
-        inspectExpr(stmt.file, scope, inClass);
+        inspectExpr(stmt.file, scope, scopeTypes, scopeArrayElems, inClass);
         break;
       }
       case 'readfile': {
-        inspectExpr(stmt.file, scope, inClass);
-        inspectExpr(stmt.target, scope, inClass);
+        inspectExpr(stmt.file, scope, scopeTypes, scopeArrayElems, inClass);
+        inspectExpr(stmt.target, scope, scopeTypes, scopeArrayElems, inClass);
         break;
       }
       case 'writefile': {
-        inspectExpr(stmt.file, scope, inClass);
-        inspectExpr(stmt.value, scope, inClass);
+        inspectExpr(stmt.file, scope, scopeTypes, scopeArrayElems, inClass);
+        inspectExpr(stmt.value, scope, scopeTypes, scopeArrayElems, inClass);
         break;
       }
       case 'seek': {
-        inspectExpr(stmt.file, scope, inClass);
-        inspectExpr(stmt.address, scope, inClass);
+        inspectExpr(stmt.file, scope, scopeTypes, scopeArrayElems, inClass);
+        inspectExpr(stmt.address, scope, scopeTypes, scopeArrayElems, inClass);
         break;
       }
       case 'getrecord': {
-        inspectExpr(stmt.file, scope, inClass);
-        inspectExpr(stmt.target, scope, inClass);
+        inspectExpr(stmt.file, scope, scopeTypes, scopeArrayElems, inClass);
+        inspectExpr(stmt.target, scope, scopeTypes, scopeArrayElems, inClass);
         break;
       }
       case 'putrecord': {
-        inspectExpr(stmt.file, scope, inClass);
-        inspectExpr(stmt.value, scope, inClass);
+        inspectExpr(stmt.file, scope, scopeTypes, scopeArrayElems, inClass);
+        inspectExpr(stmt.value, scope, scopeTypes, scopeArrayElems, inClass);
         break;
       }
       case 'class': {
         const classScope = new Set<string>(scope);
-        stmt.properties.forEach((p) => classScope.add(p.name.toLowerCase()));
+        const classConsts = new Set<string>(constants);
+        const classTypes = new Map<string, string>(scopeTypes);
+        const classArrElems = new Map<string, string>(scopeArrayElems);
+        if (stmt.parentName && !classNames.has(stmt.parentName.toLowerCase())) {
+          add(
+            makeIssue(
+              'unknown-type',
+              'error',
+              stmt.line,
+              `Superclass '${stmt.parentName}' is not defined.`,
+              'Guide §10.2, p. 28'
+            )
+          );
+        }
+        stmt.properties.forEach((p) => {
+          validateTypeSpec(p.type, p.line);
+          const pk = p.name.toLowerCase();
+          classScope.add(pk);
+          classTypes.set(pk, normalizeTypeName(p.type));
+          if (p.type.kind === 'array') classArrElems.set(pk, normalizeTypeName(p.type.elementType));
+        });
         stmt.methods.forEach((m) => {
           const mScope = new Set<string>(classScope);
-          m.params.forEach((p) => mScope.add(p.name.toLowerCase()));
+          const mTypes = new Map<string, string>(classTypes);
+          const mArrElems = new Map<string, string>(classArrElems);
+          m.params.forEach((p) => {
+            validateTypeSpec(p.type, p.line);
+            const pk = p.name.toLowerCase();
+            mScope.add(pk);
+            mTypes.set(pk, normalizeTypeName(p.type));
+            if (p.type.kind === 'array') mArrElems.set(pk, normalizeTypeName(p.type.elementType));
+          });
+          if (m.returnType) validateTypeSpec(m.returnType, m.line);
           if (m.kind === 'function' && !containsReturn(m.body)) {
             add(
               makeIssue(
@@ -629,28 +1484,47 @@ export function lintPseudocode(source: string): LintReport {
               )
             );
           }
-          m.body.forEach((s) => inspectStmt(s, mScope, true));
+          checkBlockIndentation(m.line, m.body, `method ${m.name}`);
+          m.body.forEach((s) => inspectStmt(s, mScope, classConsts, mTypes, mArrElems, true));
         });
         break;
       }
-      case 'exprStmt':
-        inspectExpr(stmt.expr, scope, inClass);
+      case 'exprStmt': {
+        add(
+          makeIssue(
+            'invalid-statement',
+            'error',
+            stmt.line,
+            'Standalone expression is not a valid Cambridge 9618 statement.',
+            'Guide §1–§10'
+          )
+        );
+        inspectExpr(stmt.expr, scope, scopeTypes, scopeArrayElems, inClass);
         break;
-      case 'type':
+      }
+      case 'type': {
+        if (stmt.def.kind === 'record') {
+          stmt.def.fields.forEach((f) => validateTypeSpec(f.type, f.line));
+        } else if (stmt.def.kind === 'pointer') {
+          validateTypeSpec(stmt.def.targetType, stmt.line);
+        } else if (stmt.def.kind === 'set') {
+          validateTypeSpec(stmt.def.elementType, stmt.line);
+        }
         break;
+      }
     }
   };
 
   for (const stmt of program.statements) {
-    inspectStmt(stmt, globalDeclared, false, true);
+    inspectStmt(stmt, globalDeclared, globalConstants, globalTypes, globalArrayElemTypes, false, true);
   }
 
-  // Rule 14: Unclosed files
+  // Rule 14: Unclosed files (upgraded to error — Guide §9.1 requires CLOSEFILE)
   openFiles.forEach((line, fname) => {
     add(
       makeIssue(
         'unclosed-file',
-        'warning',
+        'error',
         line,
         `File "${fname}" was opened but never closed with CLOSEFILE.`,
         'Guide §9.1, p. 25',
@@ -679,6 +1553,10 @@ export function lintPseudocode(source: string): LintReport {
     }
   }
 
-  const complianceScore = Math.max(0, Math.min(100, 100 - penalty));
-  return { issues, complianceScore, errorCount, warningCount, infoCount };
+  const complianceScore =
+    statementCount === 0 && issues.length === 0
+      ? 0
+      : Math.max(0, Math.min(100, 100 - penalty));
+
+  return { issues, complianceScore, errorCount, warningCount, infoCount, statementCount };
 }

@@ -51,9 +51,12 @@ export const BugHunterStage: React.FC<BugHunterStageProps> = ({ quest, onBack, o
       setStatusMsg({ ok: true, msg: quest.bugExplanation });
     } else {
       playSound('error');
-      const reason = !g.passed
-        ? g.results.find((r) => !r.passed)?.reason ?? 'Output still fails tests.'
-        : `Tests pass, but Examiner Audit found ${g.lint.issues.length} syntax issue(s) — check the Examiner tab!`;
+      const firstErrIssue = g.lint.issues.find((i) => i.severity === 'error');
+      const reason = g.lintBlocked
+        ? `Examiner Compliance blocked passing (${g.lint.errorCount} error(s)) — Line ${firstErrIssue?.line ?? '?'}: ${firstErrIssue?.message ?? 'check the Examiner tab!'}`
+        : !g.passed
+          ? g.results.find((r) => !r.passed)?.reason ?? 'Output still fails tests.'
+          : `Tests pass, but Examiner Audit found ${g.lint.issues.length} syntax issue(s) — check the Examiner tab!`;
       setStatusMsg({ ok: false, msg: reason });
     }
   };

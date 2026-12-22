@@ -139,7 +139,8 @@ OUTPUT Name, " ", Amount`,
       bugExplanation: 'Fixed lowercase keyword `declare` → `DECLARE`, malformed REAL `.10` → `0.10`, assignment `=` → `←`, and Python `print(...)` → `OUTPUT`.',
       inputs: ['Maya'],
       testCases: [
-        { id: 'tc1', label: 'Outputs Maya 5.0', inputs: ['Maya'], expectedOutputs: ['Maya 5.0'] },
+        { id: 'tc1', label: 'Maya → Maya 5.0', inputs: ['Maya'], expectedOutputs: ['Maya 5.0'] },
+        { id: 'tc2', label: 'Ali → Ali 5.0', inputs: ['Ali'], expectedOutputs: ['Ali 5.0'], hidden: true },
       ],
       hints: [
         'Check line 1 (keyword case) and line 2 (digits on both sides of decimal point).',

@@ -173,29 +173,28 @@ function arrayKey(indices: number[]): string {
   return indices.join(',');
 }
 
-function parseInputToType(raw: string, targetType: TypeSpec | null): PseudoValue {
+function parseInputToType(raw: string, targetType: TypeSpec | null, line = 0): PseudoValue {
   const trimmed = raw.trim();
   if (!targetType || targetType.kind === 'primitive') {
     const kind = targetType?.name ?? 'ANY';
     if (kind === 'INTEGER') {
       if (!/^-?\d+$/.test(trimmed)) {
-        // Fallback: if numeric float, truncate or error
-        const n = Number(trimmed);
-        if (Number.isNaN(n)) return { kind: 'string', value: raw };
-        return { kind: 'integer', value: Math.trunc(n) };
+        throw new RuntimeError(line, `INPUT expected INTEGER, got "${raw}".`, 'type');
       }
       return { kind: 'integer', value: parseInt(trimmed, 10) };
     }
     if (kind === 'REAL') {
       const n = Number(trimmed);
-      if (trimmed === '' || Number.isNaN(n)) return { kind: 'string', value: raw };
+      if (trimmed === '' || Number.isNaN(n)) {
+        throw new RuntimeError(line, `INPUT expected REAL number, got "${raw}".`, 'type');
+      }
       return { kind: 'real', value: n };
     }
     if (kind === 'BOOLEAN') {
       const u = trimmed.toUpperCase();
       if (u === 'TRUE' || u === '1') return { kind: 'boolean', value: true };
       if (u === 'FALSE' || u === '0') return { kind: 'boolean', value: false };
-      return { kind: 'boolean', value: Boolean(trimmed) };
+      throw new RuntimeError(line, `INPUT expected BOOLEAN (TRUE/FALSE), got "${raw}".`, 'type');
     }
     if (kind === 'CHAR') {
       return { kind: 'char', value: raw.length > 0 ? raw[0] : '' };
@@ -211,7 +210,7 @@ function parseInputToType(raw: string, targetType: TypeSpec | null): PseudoValue
           value: { day: parseInt(m[1], 10), month: parseInt(m[2], 10), year: parseInt(m[3], 10) },
         };
       }
-      return { kind: 'string', value: raw };
+      throw new RuntimeError(line, `INPUT expected DATE (dd/mm/yyyy), got "${raw}".`, 'type');
     }
     // Untyped / inferred
     if (/^-?\d+$/.test(trimmed)) return { kind: 'integer', value: parseInt(trimmed, 10) };
@@ -672,7 +671,7 @@ class Interpreter {
         }
         const raw = this.inputs[this.inputCursor++];
         const targetType = this.getLValueType(stmt.target);
-        const val = parseInputToType(raw, targetType);
+        const val = parseInputToType(raw, targetType, stmt.line);
         this.assignLValue(stmt.target, val, stmt.line);
         this.recordStep(stmt.line, `INPUT → ${formatValue(val)}`);
         break;
@@ -969,8 +968,8 @@ class Interpreter {
         if (b.isConstant) {
           throw new RuntimeError(line, `Cannot reassign CONSTANT '${b.displayName}'.`, 'guide', 'Guide §2.5');
         }
-        // Coerce REAL <- INTEGER smoothly where needed
-        this.cells.set(b.cellId, this.coerceForType(cloned, b.type));
+        // Enforce strict type checking on assignment
+        this.cells.set(b.cellId, this.coerceForType(cloned, b.type, line));
         return;
       }
       // Check current object's properties inside class method
@@ -1045,7 +1044,7 @@ class Interpreter {
         }
         return n;
       });
-      arr.data.set(arrayKey(idxs), this.coerceForType(cloned, arr.elementType));
+      arr.data.set(arrayKey(idxs), this.coerceForType(cloned, arr.elementType, line));
       return;
     }
 
@@ -1083,16 +1082,30 @@ class Interpreter {
     throw new RuntimeError(line, 'Invalid assignment target.', 'syntax');
   }
 
-  private coerceForType(val: PseudoValue, type: TypeSpec): PseudoValue {
-    if (type.kind === 'primitive') {
-      if (type.name === 'REAL' && val.kind === 'integer') {
-        return { kind: 'real', value: val.value };
-      }
-      if (type.name === 'STRING' && val.kind === 'char') {
-        return { kind: 'string', value: val.value };
-      }
-      if (type.name === 'CHAR' && val.kind === 'string' && val.value.length === 1) {
-        return { kind: 'char', value: val.value };
+  private coerceForType(val: PseudoValue, type: TypeSpec, line = 0): PseudoValue {
+    if (type.kind === 'primitive' && type.name !== 'ANY') {
+      switch (type.name) {
+        case 'INTEGER':
+          if (val.kind === 'integer') return val;
+          throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind.toUpperCase()} to INTEGER.`, 'type');
+        case 'REAL':
+          if (val.kind === 'real') return val;
+          if (val.kind === 'integer') return { kind: 'real', value: val.value };
+          throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind.toUpperCase()} to REAL.`, 'type');
+        case 'STRING':
+          if (val.kind === 'string') return val;
+          if (val.kind === 'char') return { kind: 'string', value: val.value };
+          throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind.toUpperCase()} to STRING.`, 'type');
+        case 'CHAR':
+          if (val.kind === 'char') return val;
+          if (val.kind === 'string' && val.value.length === 1) return { kind: 'char', value: val.value };
+          throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind.toUpperCase()} to CHAR (must be a single character).`, 'type');
+        case 'BOOLEAN':
+          if (val.kind === 'boolean') return val;
+          throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind.toUpperCase()} to BOOLEAN.`, 'type');
+        case 'DATE':
+          if (val.kind === 'date') return val;
+          throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind.toUpperCase()} to DATE.`, 'type');
       }
     }
     return val;

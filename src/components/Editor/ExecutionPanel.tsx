@@ -64,10 +64,16 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
     return () => window.clearTimeout(timer);
   }, [playing, stepIdx, steps.length, setStepIdx]);
 
-  const complianceColor =
-    lint.complianceScore >= 95
+  const isEmptyAudit = lint.statementCount === 0 && lint.issues.length === 0;
+  const hasRuntimeError = Boolean(execution && !execution.ok && execution.errors.length > 0);
+  const displayScore = hasRuntimeError && lint.errorCount === 0
+    ? Math.max(0, lint.complianceScore - execution!.errors.length * 15)
+    : lint.complianceScore;
+  const complianceColor = isEmptyAudit
+    ? 'var(--text-muted)'
+    : displayScore >= 95 && !hasRuntimeError
       ? 'var(--emerald)'
-      : lint.complianceScore >= 75
+      : displayScore >= 75 && !hasRuntimeError
         ? 'var(--amber)'
         : 'var(--rose)';
 
@@ -79,7 +85,7 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
     {
       id: 'audit',
       label: 'Examiner',
-      badge: `${lint.complianceScore}%`,
+      badge: isEmptyAudit ? '—' : `${displayScore}%`,
     },
   ];
 
@@ -178,7 +184,7 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-sans font-bold"
             style={{ backgroundColor: 'var(--bg-surface)', color: complianceColor, border: '1px solid var(--border-subtle)' }}
           >
-            <ShieldCheck className="w-3 h-3" /> {lint.complianceScore}%
+            <ShieldCheck className="w-3 h-3" /> {isEmptyAudit ? '—' : `${displayScore}%`}
           </span>
         </div>
       </div>
@@ -354,11 +360,37 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
 
         {tab === 'audit' && (
           <div className="p-3 space-y-2">
-            {lint.issues.length === 0 ? (
+            {isEmptyAudit ? (
+              <div className="flex items-center gap-2 p-3 rounded-lg border text-xs font-medium" style={{ backgroundColor: 'var(--bg-surface-2)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
+                <Info className="w-4 h-4 shrink-0" />
+                Write Cambridge 9618 pseudocode to run the Examiner Audit.
+              </div>
+            ) : lint.issues.length === 0 && !hasRuntimeError ? (
               <div className="flex items-center gap-2 p-3 rounded-lg border text-xs font-medium" style={{ backgroundColor: 'var(--emerald-soft)', borderColor: 'var(--emerald)', color: 'var(--emerald)' }}>
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 100% Cambridge 9618 Compliance! No examiner warnings found.
               </div>
+            ) : lint.issues.length === 0 && hasRuntimeError ? (
+              execution!.errors.map((err, idx) => (
+                <div
+                  key={`rt-${idx}`}
+                  className="flex items-start gap-2 p-2.5 rounded-lg border text-xs"
+                  style={{ backgroundColor: 'var(--rose-soft)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--rose)' }} />
+                  <div className="min-w-0">
+                    <div className="font-semibold">
+                      {err.line > 0 ? `Line ${err.line}: ` : ''}
+                      {err.message}
+                    </div>
+                    {err.guideRef && (
+                      <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                        {err.guideRef}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))
             ) : (
               lint.issues.map((iss) => (
                 <div

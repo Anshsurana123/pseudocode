@@ -195,6 +195,26 @@ export const CodeArenaStage: React.FC<CodeArenaStageProps> = ({ quest, onBack, o
             setInputText={setInputText}
           />
 
+          {/* Examiner Compliance Blocker */}
+          {grade?.lintBlocked && (
+            <div
+              className="rounded-xl border p-3.5 text-xs space-y-1.5"
+              style={{ backgroundColor: 'var(--rose-soft)', borderColor: 'var(--rose)' }}
+            >
+              <div className="font-bold" style={{ color: 'var(--rose)' }}>
+                Examiner Compliance Blocked Passing ({grade.lint.errorCount} error(s))
+              </div>
+              {grade.lint.issues
+                .filter((i) => i.severity === 'error')
+                .slice(0, 4)
+                .map((i) => (
+                  <div key={i.id}>
+                    <strong>Line {i.line}:</strong> {i.message}
+                  </div>
+                ))}
+            </div>
+          )}
+
           {/* Test Cases Checklist */}
           <div className="rounded-xl border p-3.5 space-y-2" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}>
             <div className="flex items-center justify-between">

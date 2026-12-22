@@ -340,6 +340,7 @@ export interface LintReport {
   errorCount: number;
   warningCount: number;
   infoCount: number;
+  statementCount: number;
 }
 
 // Trace Table
@@ -390,4 +391,5 @@ export interface GradeResult {
   lint: LintReport;
   execution: ExecutionResult;
   stars: 0 | 1 | 2 | 3;
+  lintBlocked: boolean;
 }

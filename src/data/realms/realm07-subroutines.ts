@@ -158,14 +158,14 @@ OUTPUT A, ",", B`,
       level: 'AS Core',
       guideRef: 'Guide §8.2–§8.3',
       estimatedMin: 4,
-      prompt: 'Fix the Cambridge rules broken in this `Triple` function and its call so it outputs `21`.',
+      prompt: 'Fix the Cambridge rules broken in this `Triple` function and its call so it reads `Num`, calls `Triple(Num)`, and outputs `3 * Num` (e.g. `7` → `21`).',
       buggyCode: `FUNCTION Triple(BYREF N : INTEGER) RETURNS INTEGER
    RETURN N * 3
 ENDFUNCTION
 
 DECLARE Num : INTEGER
 DECLARE Ans : INTEGER
-Num ← 7
+INPUT Num
 CALL Triple(Num)
 Ans ← 21
 OUTPUT Ans`,
@@ -176,12 +176,14 @@ ENDFUNCTION
 
 DECLARE Num : INTEGER
 DECLARE Ans : INTEGER
-Num ← 7
+INPUT Num
 Ans ← Triple(Num)
 OUTPUT Ans`,
       bugExplanation: 'Changed `BYREF` to `BYVAL` on FUNCTION parameter (§8.3) and called `Triple(Num)` in an assignment expression instead of `CALL` (§8.2).',
+      inputs: ['7'],
       testCases: [
-        { id: 'tc1', label: 'Outputs 21', expectedOutputs: ['21'] },
+        { id: 'tc1', label: '7 → 21', inputs: ['7'], expectedOutputs: ['21'] },
+        { id: 'tc2', label: '4 → 12', inputs: ['4'], expectedOutputs: ['12'], hidden: true },
       ],
       hints: [
         'Functions should NEVER take BYREF parameters.',

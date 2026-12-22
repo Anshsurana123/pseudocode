@@ -50,7 +50,10 @@ export function gradeSolution(
 
     // Keyword requirements (e.g. must use CASE OF, REPEAT, FOR, etc.)
     if (tc.mustContainKeywords && tc.mustContainKeywords.length > 0) {
-      const stripped = source.replace(/\/\/[^\n]*/g, '').replace(/"[^"]*"/g, '');
+      const stripped = source
+        .replace(/\/\/[^\n]*/g, '')
+        .replace(/"[^"]*"/g, '')
+        .replace(/'[^']*'/g, '');
       for (const kw of tc.mustContainKeywords) {
         const re = new RegExp(`\\b${kw}\\b`, 'i');
         if (!re.test(stripped)) {
@@ -150,7 +153,9 @@ export function gradeSolution(
   }
 
   const passedCount = results.filter((r) => r.passed).length;
-  const allPassed = passedCount === results.length && results.length > 0;
+  const testsAllPassed = passedCount === results.length && results.length > 0;
+  const lintBlocked = lint.errorCount > 0 || lint.statementCount === 0;
+  const allPassed = testsAllPassed && !lintBlocked;
 
   let stars: 0 | 1 | 2 | 3 = 0;
   if (allPassed) {
@@ -167,5 +172,6 @@ export function gradeSolution(
     lint,
     execution: lastExec,
     stars,
+    lintBlocked: testsAllPassed && lintBlocked,
   };
 }

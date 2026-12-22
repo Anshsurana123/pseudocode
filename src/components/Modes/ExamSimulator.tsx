@@ -87,13 +87,27 @@ export const ExamSimulator: React.FC = () => {
         const src = codeAnswers[task.id] ?? '';
         const g = gradeSolution(src, task.testCases ?? [], 0, { seed: 42 });
         const lint = lintPseudocode(src);
+        const unchanged = (task.starterCode ?? '').trim() === src.trim();
+        const strippedCode = src
+          .replace(/\/\/[^\n]*/g, '')
+          .replace(/"[^"]*"/g, '')
+          .replace(/'[^']*'/g, '');
 
         for (const mp of task.markScheme) {
           let ok = false;
           if (mp.check === 'test_pass') ok = g.passed;
-          else if (mp.check === 'lint_clean') ok = lint.complianceScore >= 95;
-          else if (mp.check === 'keyword' && mp.keyword) {
-            ok = new RegExp(`\\b${mp.keyword}\\b`, 'i').test(src);
+          else if (mp.check === 'lint_clean') {
+            ok =
+              !unchanged &&
+              lint.statementCount > 0 &&
+              g.execution.ok &&
+              lint.errorCount === 0 &&
+              lint.complianceScore >= 95;
+          } else if (mp.check === 'keyword' && mp.keyword) {
+            ok =
+              !unchanged &&
+              lint.statementCount > 0 &&
+              new RegExp(`\\b${mp.keyword}\\b`, 'i').test(strippedCode);
           }
           if (ok) taskEarned += mp.points;
           notes.push({ code: mp.code, desc: mp.description, passed: ok, pts: ok ? mp.points : 0 });
