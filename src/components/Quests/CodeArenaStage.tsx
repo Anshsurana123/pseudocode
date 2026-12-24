@@ -125,12 +125,12 @@ export const CodeArenaStage: React.FC<CodeArenaStageProps> = ({ quest, onBack, o
               <CheckCircle2 className="w-4 h-4" /> Submit &amp; Grade
             </button>
             <button
-              onClick={() => setHintsShown((h) => Math.min(3, h + 1))}
-              disabled={hintsShown >= 3}
+              onClick={() => setHintsShown((h) => Math.min(quest.hints.length, h + 1))}
+              disabled={hintsShown >= quest.hints.length}
               className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer disabled:opacity-40"
               style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-surface)', color: 'var(--amber)' }}
             >
-              <Lightbulb className="w-4 h-4" /> Hint ({hintsShown}/3)
+              <Lightbulb className="w-4 h-4" /> Hint ({hintsShown}/{quest.hints.length})
             </button>
             <button
               onClick={() => setShowSolution(!showSolution)}

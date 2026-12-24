@@ -419,21 +419,32 @@ class Parser {
 
     const thenBranch = this.parseBlock(['ELSE', 'ENDIF']);
     let elseBranch: Stmt[] = [];
+    let elseLine: number | undefined;
 
-    if (this.matchKeyword('ELSE')) {
+    const elseTok = this.matchKeyword('ELSE');
+    if (elseTok) {
       if (this.checkKeyword('IF')) {
         // Gracefully parse ELSE IF as nested IF in elseBranch
         const nestedIf = this.parseIf();
         elseBranch = [nestedIf];
-        return { kind: 'if', condition, thenBranch, elseBranch, line: start.line, endLine: nestedIf.kind === 'if' ? nestedIf.endLine : start.line };
+        return {
+          kind: 'if',
+          condition,
+          thenBranch,
+          elseBranch,
+          line: start.line,
+          elseLine: elseTok.line,
+          endLine: nestedIf.kind === 'if' ? nestedIf.endLine : start.line,
+        };
       }
+      elseLine = elseTok.line;
       this.consumeEndOfStatement();
       elseBranch = this.parseBlock(['ENDIF']);
     }
 
     const endTok = this.expectKeyword('ENDIF', "Expected 'ENDIF' to close IF statement.");
     this.consumeEndOfStatement();
-    return { kind: 'if', condition, thenBranch, elseBranch, line: start.line, endLine: endTok.line };
+    return { kind: 'if', condition, thenBranch, elseBranch, line: start.line, elseLine, endLine: endTok.line };
   }
 
   private parseCase(): Stmt {

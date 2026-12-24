@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ChevronLeft, Lightbulb, Play, Table2 } from 'lucide-react';
 import { buildTraceTable, executePseudocode } from '../../engine';
 import type { TraceQuest } from '../../data/types';
@@ -23,6 +23,15 @@ export const TraceLabStage: React.FC<TraceLabStageProps> = ({ quest, onBack, onN
   const [hintsShown, setHintsShown] = useState(0);
   const [replayLine, setReplayLine] = useState<number | null>(null);
   const [victory, setVictory] = useState<{ stars: 1 | 2 | 3; xp: number; badges: string[] } | null>(null);
+  const animTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (animTimerRef.current !== null) {
+        window.clearTimeout(animTimerRef.current);
+      }
+    };
+  }, []);
 
   const groundTruth = useMemo(() => {
     const exec = executePseudocode(quest.code, {
@@ -64,16 +73,21 @@ export const TraceLabStage: React.FC<TraceLabStageProps> = ({ quest, onBack, onN
   };
 
   const handleAnimate = () => {
+    if (animTimerRef.current !== null) {
+      window.clearTimeout(animTimerRef.current);
+      animTimerRef.current = null;
+    }
     const steps = groundTruth.exec.steps;
     let i = 0;
     const tick = () => {
       if (i >= steps.length) {
         setReplayLine(null);
+        animTimerRef.current = null;
         return;
       }
       setReplayLine(steps[i].line);
       i++;
-      window.setTimeout(tick, 220);
+      animTimerRef.current = window.setTimeout(tick, 220);
     };
     tick();
   };

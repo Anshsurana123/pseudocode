@@ -4,6 +4,7 @@ export { parsePseudocode } from './parser';
 export { executePseudocode, type RunOptions } from './interpreter';
 export { lintPseudocode } from './linter';
 export { buildTraceTable } from './traceTable';
+export { computeStructuralIndents } from './parsons';
 export { formatValue, formatValueForInspector, createSeededRandom } from './builtins';
 
 import { executePseudocode } from './interpreter';

@@ -61,7 +61,7 @@ export const SandboxLab: React.FC = () => {
     if (!name) return;
     setFiles((prev) => [
       ...prev.filter((f) => f.name.toLowerCase() !== name.toLowerCase()),
-      { name, kind: 'text', lines: newFileContent.split('\n') },
+      { name, kind: 'text', lines: newFileContent.replace(/\\n/g, '\n').split('\n') },
     ]);
     setNewFileName('');
     setNewFileContent('');

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ACHIEVEMENTS } from '../data/achievements';
 import { REALMS } from '../data/realms';
 import type { VirtualFileInit } from '../engine/types';
@@ -202,6 +202,15 @@ function checkAndUnlockAchievements(next: GameState): { updated: GameState; newl
 
 export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<GameState>(loadState);
+  const stateRef = useRef<GameState>(state);
+  stateRef.current = state;
+
+  const updateState = useCallback((updater: (prev: GameState) => GameState) => {
+    const next = updater(stateRef.current);
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
   const [activeTab, setActiveTabState] = useState<NavTab>('map');
   const [activeQuestId, setActiveQuestId] = useState<string | null>(null);
   const [sandboxPayload, setSandboxPayload] = useState<SandboxLaunchPayload | null>(null);
@@ -285,20 +294,20 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const clearSandboxPayload = useCallback(() => setSandboxPayload(null), []);
 
   const toggleTheme = useCallback(() => {
-    setState((prev) => ({ ...prev, theme: prev.theme === 'dark' ? 'light' : 'dark' }));
-  }, []);
+    updateState((prev) => ({ ...prev, theme: prev.theme === 'dark' ? 'light' : 'dark' }));
+  }, [updateState]);
 
   const toggleMute = useCallback(() => {
-    setState((prev) => ({ ...prev, muted: !prev.muted }));
-  }, []);
+    updateState((prev) => ({ ...prev, muted: !prev.muted }));
+  }, [updateState]);
 
   const setLevelFilter = useCallback((f: LevelFilter) => {
-    setState((prev) => ({ ...prev, levelFilter: f }));
-  }, []);
+    updateState((prev) => ({ ...prev, levelFilter: f }));
+  }, [updateState]);
 
   const toggleAutoConvertArrow = useCallback(() => {
-    setState((prev) => ({ ...prev, autoConvertArrow: !prev.autoConvertArrow }));
-  }, []);
+    updateState((prev) => ({ ...prev, autoConvertArrow: !prev.autoConvertArrow }));
+  }, [updateState]);
 
   const completeQuest = useCallback(
     (
@@ -308,142 +317,134 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       hintsUsed: number,
       baseXp: number
     ): CompleteQuestResult => {
-      let xpEarned = 0;
-      let newAchievements: string[] = [];
-      setState((prev) => {
-        const existing = prev.questProgress[questId];
-        const firstTime = !existing?.completed;
-        const starBonus = (stars - (existing?.stars ?? 0)) > 0 ? (stars - (existing?.stars ?? 0)) * 20 : 0;
-        xpEarned = firstTime ? baseXp + stars * 15 : starBonus > 0 ? starBonus : 15;
+      const prev = stateRef.current;
+      const existing = prev.questProgress[questId];
+      const firstTime = !existing?.completed;
+      const starBonus = stars - (existing?.stars ?? 0) > 0 ? (stars - (existing?.stars ?? 0)) * 20 : 0;
+      let xpEarned = firstTime ? baseXp + stars * 15 : starBonus > 0 ? starBonus : 15;
 
-        const next: GameState = {
-          ...prev,
-          xp: prev.xp + xpEarned,
-          lastActiveDate: todayStr(),
-          questProgress: {
-            ...prev.questProgress,
-            [questId]: {
-              completed: true,
-              stars: Math.max(existing?.stars ?? 0, stars) as 0 | 1 | 2 | 3,
-              bestCompliance: Math.max(existing?.bestCompliance ?? 0, complianceScore),
-              hintsUsed: firstTime ? hintsUsed : Math.min(existing?.hintsUsed ?? hintsUsed, hintsUsed),
-              attempts: (existing?.attempts ?? 0) + 1,
-              completedAt: todayStr(),
-            },
+      const next: GameState = {
+        ...prev,
+        xp: prev.xp + xpEarned,
+        lastActiveDate: todayStr(),
+        questProgress: {
+          ...prev.questProgress,
+          [questId]: {
+            completed: true,
+            stars: Math.max(existing?.stars ?? 0, stars) as 0 | 1 | 2 | 3,
+            bestCompliance: Math.max(existing?.bestCompliance ?? 0, complianceScore),
+            hintsUsed: firstTime ? hintsUsed : Math.min(existing?.hintsUsed ?? hintsUsed, hintsUsed),
+            attempts: (existing?.attempts ?? 0) + 1,
+            completedAt: todayStr(),
           },
-        };
-        const ach = checkAndUnlockAchievements(next);
-        newAchievements = ach.newlyUnlocked;
-        xpEarned += ach.bonusXp;
-        return ach.updated;
-      });
-      return { xpEarned, newAchievements };
+        },
+      };
+      const ach = checkAndUnlockAchievements(next);
+      xpEarned += ach.bonusXp;
+      stateRef.current = ach.updated;
+      setState(ach.updated);
+      return { xpEarned, newAchievements: ach.newlyUnlocked };
     },
     []
   );
 
   const recordBlitzScore = useCallback((score: number, maxCombo: number, xpGain: number): string[] => {
-    let unlocked: string[] = [];
-    setState((prev) => {
-      const next: GameState = {
-        ...prev,
-        xp: prev.xp + xpGain,
-        blitzHighScore: Math.max(prev.blitzHighScore, score),
-        blitzBestCombo: Math.max(prev.blitzBestCombo, maxCombo),
-      };
-      const ach = checkAndUnlockAchievements(next);
-      unlocked = ach.newlyUnlocked;
-      return ach.updated;
-    });
-    return unlocked;
+    const prev = stateRef.current;
+    const next: GameState = {
+      ...prev,
+      xp: prev.xp + xpGain,
+      blitzHighScore: Math.max(prev.blitzHighScore, score),
+      blitzBestCombo: Math.max(prev.blitzBestCombo, maxCombo),
+    };
+    const ach = checkAndUnlockAchievements(next);
+    stateRef.current = ach.updated;
+    setState(ach.updated);
+    return ach.newlyUnlocked;
   }, []);
 
   const reviewFlashcard = useCallback((cardId: string, rating: 1 | 2 | 3 | 4): string[] => {
-    let unlocked: string[] = [];
-    setState((prev) => {
-      const cur = prev.flashcardProgress[cardId] ?? {
-        interval: 0,
-        easeFactor: 2.5,
-        repetitions: 0,
-        nextReviewDate: todayStr(),
-      };
-      let interval = 1;
-      let repetitions = cur.repetitions;
-      let easeFactor = cur.easeFactor;
+    const prev = stateRef.current;
+    const cur = prev.flashcardProgress[cardId] ?? {
+      interval: 0,
+      easeFactor: 2.5,
+      repetitions: 0,
+      nextReviewDate: todayStr(),
+    };
+    let interval = 1;
+    let repetitions = cur.repetitions;
+    let easeFactor = cur.easeFactor;
 
-      if (rating === 1) {
-        // Again
-        repetitions = 0;
-        interval = 0;
-      } else if (rating === 2) {
-        // Hard
-        interval = cur.interval === 0 ? 1 : Math.max(1, Math.round(cur.interval * 1.2));
-        easeFactor = Math.max(1.3, easeFactor - 0.15);
-        repetitions += 1;
-      } else if (rating === 3) {
-        // Good
-        if (repetitions === 0) interval = 1;
-        else if (repetitions === 1) interval = 3;
-        else interval = Math.round(cur.interval * easeFactor);
-        repetitions += 1;
-      } else {
-        // Easy
-        interval = cur.interval === 0 ? 4 : Math.round(cur.interval * easeFactor * 1.3);
-        easeFactor = easeFactor + 0.15;
-        repetitions += 1;
-      }
+    if (rating === 1) {
+      // Again
+      repetitions = 0;
+      interval = 0;
+    } else if (rating === 2) {
+      // Hard
+      interval = cur.interval === 0 ? 1 : Math.max(1, Math.round(cur.interval * 1.2));
+      easeFactor = Math.max(1.3, easeFactor - 0.15);
+      repetitions += 1;
+    } else if (rating === 3) {
+      // Good
+      if (repetitions === 0) interval = 1;
+      else if (repetitions === 1) interval = 3;
+      else interval = Math.round(cur.interval * easeFactor);
+      repetitions += 1;
+    } else {
+      // Easy
+      interval = cur.interval === 0 ? 4 : Math.round(cur.interval * easeFactor * 1.3);
+      easeFactor = easeFactor + 0.15;
+      repetitions += 1;
+    }
 
-      const nextDate = new Date();
-      nextDate.setDate(nextDate.getDate() + interval);
-      const nextReviewDate = nextDate.toISOString().slice(0, 10);
+    const nextDate = new Date();
+    nextDate.setDate(nextDate.getDate() + interval);
+    const nextReviewDate = nextDate.toISOString().slice(0, 10);
 
-      const next: GameState = {
-        ...prev,
-        xp: prev.xp + (rating >= 3 ? 8 : 4),
-        totalFlashcardReviews: prev.totalFlashcardReviews + 1,
-        flashcardProgress: {
-          ...prev.flashcardProgress,
-          [cardId]: { interval, easeFactor, repetitions, nextReviewDate },
-        },
-      };
-      const ach = checkAndUnlockAchievements(next);
-      unlocked = ach.newlyUnlocked;
-      return ach.updated;
-    });
-    return unlocked;
+    const next: GameState = {
+      ...prev,
+      xp: prev.xp + (rating >= 3 ? 8 : 4),
+      totalFlashcardReviews: prev.totalFlashcardReviews + 1,
+      flashcardProgress: {
+        ...prev.flashcardProgress,
+        [cardId]: { interval, easeFactor, repetitions, nextReviewDate },
+      },
+    };
+    const ach = checkAndUnlockAchievements(next);
+    stateRef.current = ach.updated;
+    setState(ach.updated);
+    return ach.newlyUnlocked;
   }, []);
 
   const recordExamSubmit = useCallback((xpGain: number): string[] => {
-    let unlocked: string[] = [];
-    setState((prev) => {
-      const next: GameState = {
-        ...prev,
-        xp: prev.xp + xpGain,
-        examsCompleted: prev.examsCompleted + 1,
-      };
-      const ach = checkAndUnlockAchievements(next);
-      unlocked = ach.newlyUnlocked;
-      return ach.updated;
-    });
-    return unlocked;
+    const prev = stateRef.current;
+    const next: GameState = {
+      ...prev,
+      xp: prev.xp + xpGain,
+      examsCompleted: prev.examsCompleted + 1,
+    };
+    const ach = checkAndUnlockAchievements(next);
+    stateRef.current = ach.updated;
+    setState(ach.updated);
+    return ach.newlyUnlocked;
   }, []);
 
   const recordSandboxRun = useCallback((): string[] => {
-    let unlocked: string[] = [];
-    setState((prev) => {
-      if (prev.sandboxRuns >= 1) return prev;
-      const next: GameState = { ...prev, sandboxRuns: prev.sandboxRuns + 1 };
-      const ach = checkAndUnlockAchievements(next);
-      unlocked = ach.newlyUnlocked;
-      return ach.updated;
-    });
-    return unlocked;
+    const prev = stateRef.current;
+    if (prev.sandboxRuns >= 1) return [];
+    const next: GameState = { ...prev, sandboxRuns: prev.sandboxRuns + 1 };
+    const ach = checkAndUnlockAchievements(next);
+    stateRef.current = ach.updated;
+    setState(ach.updated);
+    return ach.newlyUnlocked;
   }, []);
 
   const resetProgress = useCallback(() => {
-    setState({ ...DEFAULT_STATE, theme: state.theme, muted: state.muted });
+    const prev = stateRef.current;
+    const next: GameState = { ...DEFAULT_STATE, theme: prev.theme, muted: prev.muted };
+    stateRef.current = next;
+    setState(next);
     setActiveQuestId(null);
-  }, [state.theme, state.muted]);
+  }, []);
 
   const totalQuestCount = REALMS.reduce((s, r) => s + r.quests.length, 0);
   const maxPossibleStars = totalQuestCount * 3;

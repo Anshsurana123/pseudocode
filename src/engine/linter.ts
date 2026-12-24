@@ -215,6 +215,30 @@ function countStatements(stmts: Stmt[]): number {
   return total;
 }
 
+function stripStringsAndComment(raw: string): string {
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '/' && raw[i + 1] === '/') {
+      break;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      out += quote + quote;
+      i++;
+      while (i < raw.length && raw[i] !== quote) {
+        i++;
+      }
+      if (i < raw.length) i++;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 export function lintPseudocode(source: string): LintReport {
   const issues: LintIssue[] = [];
   const seen = new Set<string>();
@@ -238,9 +262,8 @@ export function lintPseudocode(source: string): LintReport {
   for (let i = 0; i < lines.length; i++) {
     const lineNum = i + 1;
     const raw = lines[i];
-    const noComment = raw.split('//')[0];
-    // Strip strings to avoid false positives inside quotes
-    const codeOnly = noComment.replace(/"[^"]*"/g, '""').replace(/'[^']*'/g, "''");
+    // Strip strings and trailing // comments without truncating at // inside quotes
+    const codeOnly = stripStringsAndComment(raw);
 
     if (/\bprint\s*\(/i.test(codeOnly)) {
       add(
@@ -1046,6 +1069,7 @@ export function lintPseudocode(source: string): LintReport {
           if (inferred) globalTypes.set(lower, inferred);
         } else {
           constants.add(lower);
+          scope.add(lower);
           if (inferred) scopeTypes.set(lower, inferred);
         }
         break;
@@ -1161,14 +1185,7 @@ export function lintPseudocode(source: string): LintReport {
         checkBlockIndentation(stmt.line, stmt.thenBranch, 'IF');
         stmt.thenBranch.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
         if (stmt.elseBranch.length > 0 && !(stmt.elseBranch.length === 1 && stmt.elseBranch[0].kind === 'if' && lines[stmt.elseBranch[0].line - 1]?.match(/\bELSE\s+IF\b/i))) {
-          const lastThenLine = stmt.thenBranch.length > 0 ? stmt.thenBranch[stmt.thenBranch.length - 1].line : stmt.line;
-          let elseLine = lastThenLine;
-          for (let ln = lastThenLine + 1; ln < stmt.elseBranch[0].line; ln++) {
-            if (/^\s*ELSE\b/i.test(lines[ln - 1] ?? '')) {
-              elseLine = ln;
-              break;
-            }
-          }
+          const elseLine = stmt.elseLine ?? stmt.line;
           checkBlockIndentation(elseLine, stmt.elseBranch, 'ELSE');
         }
         stmt.elseBranch.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));

@@ -9,7 +9,7 @@ import {
   Lightbulb,
   RotateCcw,
 } from 'lucide-react';
-import { gradeSolution } from '../../engine';
+import { computeStructuralIndents, gradeSolution } from '../../engine';
 import type { ParsonsLine, ParsonsQuest } from '../../data/types';
 import { useGameStore } from '../../state/useGameStore';
 import { VictoryModal } from '../Common/VictoryModal';
@@ -63,6 +63,7 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
     const copy = [...lines];
     [copy[idx], copy[target]] = [copy[target], copy[idx]];
     setLines(copy);
+    setWrongIndentIds([]);
     setFeedback(null);
     playSound('click');
   };
@@ -71,6 +72,8 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
     setLines((prev) =>
       prev.map((l, i) => (i === idx ? { ...l, indent: Math.max(0, Math.min(4, l.indent + delta)) } : l))
     );
+    setWrongIndentIds([]);
+    setFeedback(null);
     playSound('click');
   };
 
@@ -84,13 +87,13 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
     copy.splice(targetIdx, 0, moved);
     setLines(copy);
     setDragIdx(null);
+    setWrongIndentIds([]);
     setFeedback(null);
     playSound('click');
   };
 
   const handleCheck = () => {
     const g = gradeSolution(assembled, quest.testCases, hintsShown, { seed: 42 });
-    const badIndents = lines.filter((l) => l.indent !== l.expectedIndent);
 
     if (!g.passed) {
       setWrongIndentIds([]);
@@ -100,6 +103,37 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
           ? `Examiner Audit blocked passing (${g.lint.errorCount} error(s)): Line ${g.lint.issues.find((i) => i.severity === 'error')?.line ?? '?'} — ${g.lint.issues.find((i) => i.severity === 'error')?.message ?? ''}`
           : g.execution.errors[0]?.message ?? g.results.find((r) => !r.passed)?.reason ?? 'Order or logic does not pass tests yet.';
       setFeedback({ ok: false, msg: firstErr, output: g.execution.outputs });
+      return;
+    }
+
+    const nonIndentWarnings = g.lint.issues.filter(
+      (i) => i.severity === 'warning' && i.rule !== 'indentation-style'
+    );
+    if (nonIndentWarnings.length > 0) {
+      setWrongIndentIds([]);
+      playSound('error');
+      const firstWarn = nonIndentWarnings[0];
+      setFeedback({
+        ok: false,
+        msg: `Output ran, but statement order violates Cambridge rules: Line ${firstWarn.line} — ${firstWarn.message}`,
+        output: g.execution.outputs,
+      });
+      return;
+    }
+
+    const expectedIndents = computeStructuralIndents(lines.map((l) => l.text));
+    const badIndents = lines.filter((l, idx) => l.indent !== expectedIndents[idx]);
+    if (badIndents.length > 0) {
+      const badNums = lines
+        .map((l, idx) => (l.indent !== expectedIndents[idx] ? idx + 1 : null))
+        .filter((n): n is number => n !== null);
+      setWrongIndentIds(badIndents.map((l) => l.id));
+      playSound('error');
+      setFeedback({
+        ok: false,
+        msg: `Order is right, but fix indentation (3 spaces per block, Guide §1.2) on line(s): ${badNums.join(', ')}.`,
+        output: g.execution.outputs,
+      });
       return;
     }
 
@@ -115,20 +149,6 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
       return;
     }
 
-    if (badIndents.length > 0) {
-      const badNums = lines
-        .map((l, idx) => (l.indent !== l.expectedIndent ? idx + 1 : null))
-        .filter((n): n is number => n !== null);
-      setWrongIndentIds(badIndents.map((l) => l.id));
-      playSound('error');
-      setFeedback({
-        ok: false,
-        msg: `Order is right, but fix indentation (3 spaces per block, Guide §1.2) on line(s): ${badNums.join(', ')}.`,
-        output: g.execution.outputs,
-      });
-      return;
-    }
-
     setWrongIndentIds([]);
     playSound('victory');
     const stars: 1 | 2 | 3 = hintsShown === 0 && g.lint.complianceScore >= 95 ? 3 : 2;
@@ -138,7 +158,12 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
   };
 
   const handleAutoIndentHint = () => {
-    setLines((prev) => prev.map((l) => ({ ...l, indent: l.expectedIndent })));
+    setLines((prev) => {
+      const expectedIndents = computeStructuralIndents(prev.map((l) => l.text));
+      return prev.map((l, idx) => ({ ...l, indent: expectedIndents[idx] }));
+    });
+    setWrongIndentIds([]);
+    setFeedback(null);
     setHintsShown((h) => h + 1);
     playSound('click');
   };
@@ -172,6 +197,7 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
           <button
             onClick={() => {
               setLines(initialLines);
+              setWrongIndentIds([]);
               setFeedback(null);
             }}
             className="inline-flex items-center gap-1 cursor-pointer hover:underline"

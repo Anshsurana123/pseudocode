@@ -208,7 +208,16 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
                 <span
                   className="text-[10px] px-1.5 py-0.2 rounded-full font-mono-code"
                   style={{
-                    backgroundColor: t.id === 'audit' ? (lint.complianceScore >= 95 ? 'var(--emerald-soft)' : 'var(--amber-soft)') : 'var(--bg-surface-3)',
+                    backgroundColor:
+                      t.id === 'audit'
+                        ? isEmptyAudit
+                          ? 'var(--bg-surface-3)'
+                          : displayScore >= 95 && !hasRuntimeError
+                            ? 'var(--emerald-soft)'
+                            : displayScore >= 75 && !hasRuntimeError
+                              ? 'var(--amber-soft)'
+                              : 'var(--rose-soft)'
+                        : 'var(--bg-surface-3)',
                     color: t.id === 'audit' ? complianceColor : 'var(--text-secondary)',
                   }}
                 >

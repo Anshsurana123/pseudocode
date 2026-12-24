@@ -14,6 +14,10 @@ interface TaskEvaluation {
   notes: { code: string; desc: string; passed: boolean; pts: number }[];
 }
 
+function normalizeTraceCell(s: string): string {
+  return s.trim().toLowerCase().replace(/^"|"$/g, '').replace(/^'|'$/g, '');
+}
+
 export const ExamSimulator: React.FC = () => {
   const { recordExamSubmit, playSound } = useGameStore();
   const [selectedPaper, setSelectedPaper] = useState<ExamPaper | null>(null);
@@ -71,8 +75,8 @@ export const ExamSimulator: React.FC = () => {
         const blanks = task.blankCells ?? [];
         let okCount = 0;
         for (const bc of blanks) {
-          const exp = (table?.rows[bc.row]?.cells[bc.col] ?? '').trim().toLowerCase();
-          const got = (answers[`${bc.row}::${bc.col}`] ?? '').trim().toLowerCase();
+          const exp = normalizeTraceCell(table?.rows[bc.row]?.cells[bc.col] ?? '');
+          const got = normalizeTraceCell(answers[`${bc.row}::${bc.col}`] ?? '');
           if (exp === got) okCount++;
         }
         const pts = blanks.length > 0 ? Math.round((okCount / blanks.length) * task.marks) : task.marks;
@@ -314,7 +318,7 @@ export const ExamSimulator: React.FC = () => {
                               }
                               const val = traceAnswers[task.id]?.[k] ?? '';
                               const exp = row.cells[col] ?? '';
-                              const ok = val.trim().toLowerCase() === exp.trim().toLowerCase();
+                              const ok = normalizeTraceCell(val) === normalizeTraceCell(exp);
                               return (
                                 <td key={col} className="p-1 border-b border-r" style={{ borderColor: 'var(--border-subtle)', backgroundColor: results ? (ok ? 'var(--emerald-soft)' : 'var(--rose-soft)') : 'var(--accent-soft)' }}>
                                   <input

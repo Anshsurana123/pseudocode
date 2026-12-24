@@ -187,7 +187,7 @@ export type Stmt =
   | { kind: 'sliceAssign'; target: string; lower: Expr; upper: Expr; value: Expr; line: number }
   | { kind: 'input'; target: Expr; line: number }
   | { kind: 'output'; values: Expr[]; line: number }
-  | { kind: 'if'; condition: Expr; thenBranch: Stmt[]; elseBranch: Stmt[]; line: number; endLine: number }
+  | { kind: 'if'; condition: Expr; thenBranch: Stmt[]; elseBranch: Stmt[]; line: number; elseLine?: number; endLine: number }
   | { kind: 'case'; expr: Expr; branches: CaseBranch[]; line: number; endLine: number }
   | {
       kind: 'for';

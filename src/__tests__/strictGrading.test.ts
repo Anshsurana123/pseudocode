@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { executePseudocode, gradeSolution, lintPseudocode } from '../engine';
+import { computeStructuralIndents, executePseudocode, gradeSolution, lintPseudocode } from '../engine';
 
 describe('Strict Cambridge 9618 Grading & False-Positive Prevention', () => {
   it('flags exact user screenshot repro: OUT(Name, " ", Amount)', () => {
@@ -229,5 +229,150 @@ Name ← "Maya"
 OUTPUT LENGTH(Amount)
 OUTPUT LCASE(Name)`;
     expect(lintPseudocode(badBuiltin).issues.filter((i) => i.rule === 'type-mismatch').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('handles nested IF/ELSE inside THEN branch with 0 warnings for both valid orderings', () => {
+    const championOuter = `DECLARE Score : INTEGER
+DECLARE Champion : INTEGER
+DECLARE Highest : INTEGER
+INPUT Score
+Champion ← 70
+Highest ← 90
+IF Score > Champion THEN
+   IF Score > Highest THEN
+      OUTPUT "Champion & Record"
+   ELSE
+      OUTPUT "New Champion"
+   ENDIF
+ELSE
+   OUTPUT "Still Defending"
+ENDIF`;
+    const r1 = lintPseudocode(championOuter);
+    expect(r1.errorCount).toBe(0);
+    expect(r1.warningCount).toBe(0);
+    expect(r1.complianceScore).toBe(100);
+
+    const highestOuter = `DECLARE Score : INTEGER
+DECLARE Champion : INTEGER
+DECLARE Highest : INTEGER
+INPUT Score
+Champion ← 70
+Highest ← 90
+IF Score > Highest THEN
+   OUTPUT "Champion & Record"
+ELSE
+   IF Score > Champion THEN
+      OUTPUT "New Champion"
+   ELSE
+      OUTPUT "Still Defending"
+   ENDIF
+ENDIF`;
+    const r2 = lintPseudocode(highestOuter);
+    expect(r2.errorCount).toBe(0);
+    expect(r2.warningCount).toBe(0);
+    expect(r2.complianceScore).toBe(100);
+  });
+
+  it('still flags unindented statements inside inner or outer ELSE on the exact line', () => {
+    const badInner = `DECLARE X : INTEGER
+X ← 5
+IF X > 0 THEN
+   IF X > 10 THEN
+      OUTPUT "A"
+   ELSE
+   OUTPUT "B"
+   ENDIF
+ELSE
+   OUTPUT "C"
+ENDIF`;
+    const rInner = lintPseudocode(badInner);
+    expect(rInner.issues.some((i) => i.rule === 'indentation-style' && i.line === 7)).toBe(true);
+
+    const badOuter = `DECLARE X : INTEGER
+X ← 5
+IF X > 0 THEN
+   IF X > 10 THEN
+      OUTPUT "A"
+   ELSE
+      OUTPUT "B"
+   ENDIF
+ELSE
+OUTPUT "C"
+ENDIF`;
+    const rOuter = lintPseudocode(badOuter);
+    expect(rOuter.issues.some((i) => i.rule === 'indentation-style' && i.line === 10)).toBe(true);
+  });
+
+  it('does not warn on local CONSTANT inside PROCEDURE or FUNCTION', () => {
+    const code = `FUNCTION WithTax(Price : REAL) RETURNS REAL
+   CONSTANT Tax = 0.15
+   RETURN Price * (1.0 + Tax)
+ENDFUNCTION
+PROCEDURE ShowPi()
+   CONSTANT Pi = 3.14
+   OUTPUT Pi
+ENDPROCEDURE
+CALL ShowPi()
+OUTPUT WithTax(100.0)`;
+    const r = lintPseudocode(code);
+    expect(r.errorCount).toBe(0);
+    expect(r.warningCount).toBe(0);
+    expect(r.complianceScore).toBe(100);
+  });
+
+  it('still flags == after a string literal containing //', () => {
+    const code = `DECLARE Url : STRING
+Url ← "https://example.com"
+IF Url == "https://a.com" THEN
+   OUTPUT Url
+ENDIF`;
+    const r = lintPseudocode(code);
+    expect(r.issues.some((i) => i.rule === 'equality-operator' && i.line === 3)).toBe(true);
+  });
+
+  it('computeStructuralIndents handles duplicate ELSE/ENDIF, alternative nested IF, and nested FOR', () => {
+    const altIf = [
+      'DECLARE Score : INTEGER',
+      'IF Score > Highest THEN',
+      'OUTPUT "Champion & Record"',
+      'ELSE',
+      'IF Score > Champion THEN',
+      'OUTPUT "New Champion"',
+      'ELSE',
+      'OUTPUT "Still Defending"',
+      'ENDIF',
+      'ENDIF',
+    ];
+    expect(computeStructuralIndents(altIf)).toEqual([0, 0, 1, 0, 1, 2, 1, 2, 1, 0]);
+
+    const nestedIf = [
+      'IF Score > Champion THEN',
+      'IF Score > Highest THEN',
+      'OUTPUT "Champion & Record"',
+      'ELSE',
+      'OUTPUT "New Champion"',
+      'ENDIF',
+      'ELSE',
+      'OUTPUT "Still Defending"',
+      'ENDIF',
+    ];
+    expect(computeStructuralIndents(nestedIf)).toEqual([0, 1, 2, 1, 2, 1, 0, 1, 0]);
+
+    const nestedFor = [
+      'FOR R ← 1 TO 2',
+      'FOR C ← 1 TO 2',
+      'OUTPUT R, C',
+      'NEXT C',
+      'NEXT R',
+    ];
+    expect(computeStructuralIndents(nestedFor)).toEqual([0, 1, 2, 1, 0]);
+
+    const caseOf = [
+      'CASE OF X',
+      '1 : OUTPUT "One"',
+      'OTHERWISE : OUTPUT "Other"',
+      'ENDCASE',
+    ];
+    expect(computeStructuralIndents(caseOf)).toEqual([0, 1, 1, 0]);
   });
 });

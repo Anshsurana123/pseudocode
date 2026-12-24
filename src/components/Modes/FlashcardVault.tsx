@@ -46,7 +46,11 @@ export const FlashcardVault: React.FC = () => {
     reviewFlashcard(card.id, rating);
     playSound(rating >= 3 ? 'pass' : 'click');
     setFlipped(false);
-    setIndex((i) => (i + 1) % deck.length);
+    if (filter === 'Due Now' && rating >= 2) {
+      setIndex((i) => (deck.length > 1 ? i % (deck.length - 1) : 0));
+    } else {
+      setIndex((i) => (i + 1) % deck.length);
+    }
   };
 
   useEffect(() => {

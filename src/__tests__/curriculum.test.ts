@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTraceTable, executePseudocode, gradeSolution, lintPseudocode, parsePseudocode } from '../engine';
+import { buildTraceTable, computeStructuralIndents, executePseudocode, gradeSolution, lintPseudocode, parsePseudocode } from '../engine';
 import { ALL_QUESTS, REALMS } from '../data/realms';
 import { SANDBOX_TEMPLATES } from '../data/sandboxTemplates';
 import { CODEX_ENTRIES } from '../data/codex';
@@ -30,8 +30,8 @@ describe('Full Curriculum Automated Audit', () => {
 
         if (quest.type === 'parsons') {
           it(`[Parsons] ${quest.id} canonical order passes all tests`, () => {
-            const assembled = quest.lines
-              .filter((l) => !l.distractor)
+            const nonDistractors = quest.lines.filter((l) => !l.distractor);
+            const assembled = nonDistractors
               .map((l) => '   '.repeat(l.expectedIndent) + l.text)
               .join('\n');
             const g = gradeSolution(assembled, quest.testCases, 0, { seed: 42 });
@@ -39,6 +39,14 @@ describe('Full Curriculum Automated Audit', () => {
               console.error(quest.id, 'PARSONS FAIL:', g.results, g.execution.errors);
             }
             expect(g.passed).toBe(true);
+            if (g.lint.errorCount > 0 || g.lint.warningCount > 0) {
+              console.error(quest.id, 'PARSONS LINT:', g.lint.issues);
+            }
+            expect(g.lint.errorCount).toBe(0);
+            expect(g.lint.warningCount).toBe(0);
+            expect(computeStructuralIndents(nonDistractors.map((l) => l.text))).toEqual(
+              nonDistractors.map((l) => l.expectedIndent)
+            );
           });
         }
 
@@ -54,6 +62,10 @@ describe('Full Curriculum Automated Audit', () => {
             }
             expect(fixG.passed).toBe(true);
             expect(fixG.lint.complianceScore).toBeGreaterThanOrEqual(95);
+            if (quest.requireCleanLint) {
+              expect(fixG.lint.errorCount).toBe(0);
+              expect(fixG.lint.warningCount).toBe(0);
+            }
           });
         }
 
