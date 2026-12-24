@@ -143,10 +143,12 @@ function makeStringQuestion(): BlitzQuestion {
     const start = randInt(2, 4);
     const len = randInt(2, 3);
     const ans = `"${word.slice(start - 1, start - 1 + len)}"`;
+    const shiftedLeft = Math.max(0, start - 2);
     const { options, correctIndex } = shuffleWithCorrect(ans, [
       `"${word.slice(start, start + len)}"`,
-      `"${word.slice(start - 1, len)}"`,
+      `"${word.slice(shiftedLeft, shiftedLeft + len)}"`,
       `"${word.slice(start - 1, start - 1 + len - 1)}"`,
+      `"${word.slice(start - 1, start - 1 + len + 1)}"`,
     ]);
     return {
       id: `bq-${qCounter++}`,

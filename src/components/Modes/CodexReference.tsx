@@ -3,6 +3,7 @@ import { AlertTriangle, BookMarked, FlaskConical, Search } from 'lucide-react';
 import { CODEX_ENTRIES, PYTHON_TO_9618_TABLE } from '../../data/codex';
 import type { CodexCategory } from '../../data/types';
 import { useGameStore } from '../../state/useGameStore';
+import { InlineText } from '../Common/InlineText';
 import { HighlightedCodeBlock } from '../Editor/highlightPseudo';
 
 const CATEGORIES: ('All' | 'Python ↔ 9618' | CodexCategory)[] = [
@@ -27,7 +28,19 @@ export const CodexReference: React.FC = () => {
     return CODEX_ENTRIES.filter((e) => {
       if (category !== 'All' && category !== 'Python ↔ 9618' && e.category !== category) return false;
       if (!q) return true;
-      return (
+      const filteredPythonRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return PYTHON_TO_9618_TABLE;
+    return PYTHON_TO_9618_TABLE.filter(
+      (r) =>
+        r.concept.toLowerCase().includes(q) ||
+        r.python.toLowerCase().includes(q) ||
+        r.cambridge.toLowerCase().includes(q) ||
+        (r.trap ?? '').toLowerCase().includes(q)
+    );
+  }, [query]);
+
+  return (
         e.term.toLowerCase().includes(q) ||
         e.summary.toLowerCase().includes(q) ||
         e.syntax.toLowerCase().includes(q) ||
@@ -35,6 +48,18 @@ export const CodexReference: React.FC = () => {
       );
     });
   }, [query, category]);
+
+  const filteredPythonRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return PYTHON_TO_9618_TABLE;
+    return PYTHON_TO_9618_TABLE.filter(
+      (r) =>
+        r.concept.toLowerCase().includes(q) ||
+        r.python.toLowerCase().includes(q) ||
+        r.cambridge.toLowerCase().includes(q) ||
+        (r.trap ?? '').toLowerCase().includes(q)
+    );
+  }, [query]);
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
@@ -94,7 +119,7 @@ export const CodexReference: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {PYTHON_TO_9618_TABLE.map((row) => (
+                {filteredPythonRows.map((row) => (
                   <tr key={row.concept} className="border-t" style={{ borderColor: 'var(--border-subtle)' }}>
                     <td className="px-4 py-2.5 font-semibold">{row.concept}</td>
                     <td className="px-4 py-2.5 font-mono-code" style={{ color: 'var(--text-secondary)' }}>{row.python}</td>
@@ -146,13 +171,13 @@ export const CodexReference: React.FC = () => {
                 </div>
 
                 <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                  {entry.summary}
+                  <InlineText text={entry.summary} />
                 </p>
 
                 {entry.trap && (
                   <div className="flex items-start gap-2 p-2.5 rounded-lg border text-[11.5px]" style={{ backgroundColor: 'var(--amber-soft)', borderColor: 'var(--amber)' }}>
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: 'var(--amber)' }} />
-                    <span>{entry.trap}</span>
+                    <InlineText text={entry.trap} />
                   </div>
                 )}
 

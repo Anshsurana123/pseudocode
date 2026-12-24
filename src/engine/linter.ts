@@ -1,4 +1,4 @@
-import { BUILTIN_FUNCTIONS, tokenize } from './lexer';
+import { BUILTIN_FUNCTIONS } from './lexer';
 import { parsePseudocode } from './parser';
 import type { Expr, LintIssue, LintReport, Stmt, TypeSpec } from './types';
 
@@ -223,11 +223,20 @@ function stripStringsAndComment(raw: string): string {
     if (ch === '/' && raw[i + 1] === '/') {
       break;
     }
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-      out += quote + quote;
+    if (ch === '"' || ch === '“') {
+      const close = ch === '“' ? '”' : '"';
+      out += '""';
       i++;
-      while (i < raw.length && raw[i] !== quote) {
+      while (i < raw.length && raw[i] !== close && raw[i] !== '"') {
+        i++;
+      }
+      if (i < raw.length) i++;
+      continue;
+    }
+    if (ch === "'" || ch === '‘' || ch === 'ꞌ') {
+      out += "''";
+      i++;
+      while (i < raw.length && raw[i] !== "'" && raw[i] !== '’' && raw[i] !== 'ꞌ') {
         i++;
       }
       if (i < raw.length) i++;
@@ -251,7 +260,7 @@ export function lintPseudocode(source: string): LintReport {
   };
 
   const lines = source.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-  const { tokens } = tokenize(source);
+  const { program, errors: parseErrors, tokens } = parsePseudocode(source);
 
   const lineIndent = (lineNum: number): number => {
     const raw = lines[lineNum - 1] ?? '';
@@ -289,7 +298,7 @@ export function lintPseudocode(source: string): LintReport {
         )
       );
     }
-    if (/\bdef\s+\w+\s*\(/.test(codeOnly)) {
+    if (/\bdef\s+\w+\s*\(/i.test(codeOnly)) {
       add(
         makeIssue(
           'python-leak',
@@ -300,7 +309,7 @@ export function lintPseudocode(source: string): LintReport {
         )
       );
     }
-    if (/\belif\b/.test(codeOnly)) {
+    if (/\belif\b/i.test(codeOnly)) {
       add(
         makeIssue(
           'python-leak',
@@ -322,7 +331,7 @@ export function lintPseudocode(source: string): LintReport {
         )
       );
     }
-    if (/\.append\s*\(/.test(codeOnly)) {
+    if (/\.append\s*\(/i.test(codeOnly)) {
       add(
         makeIssue(
           'python-leak',
@@ -411,8 +420,7 @@ export function lintPseudocode(source: string): LintReport {
     }
   }
 
-  // AST-level Examiner Rules
-  const { program, errors: parseErrors } = parsePseudocode(source);
+  // AST-level Examiner Rules (reuse parsePseudocode result from above)
   for (const pe of parseErrors) {
     add(makeIssue('syntax-error', 'error', pe.line, pe.message, 'Guide §1–§10'));
   }
@@ -429,12 +437,16 @@ export function lintPseudocode(source: string): LintReport {
   const userTypeNames = new Set<string>();
   const recordFieldTypes = new Map<string, Map<string, string>>(); // lowercase type/class name -> (lowercase field -> type name)
   const classParents = new Map<string, string>(); // lowercase class -> lowercase parent
+  const classPropertiesMap = new Map<string, { name: string; type: TypeSpec }[]>(); // lowercase class -> own properties
+  const classMethodNames = new Map<string, Set<string>>(); // lowercase class -> lowercase method names
+  const classMethodMeta = new Map<string, Map<string, { kind: 'procedure' | 'function'; arity: number; returnType?: string }>>();
   const routineKinds = new Map<string, 'procedure' | 'function'>();
   const routineArity = new Map<string, number>();
   const routineReturnTypes = new Map<string, string>(); // lowercase function -> return type name
   const classMethodReturnTypes = new Map<string, Map<string, string>>(); // lowercase class -> (lowercase method -> return type)
   const classNames = new Set<string>();
-  const openFiles = new Map<string, number>();
+  const openedFiles = new Map<string, { line: number; display: string }>();
+  const closedFiles = new Set<string>();
 
   // Pre-collect hoisted names and type metadata
   for (const stmt of program.statements) {
@@ -452,17 +464,31 @@ export function lintPseudocode(source: string): LintReport {
       classNames.add(cKey);
       if (stmt.parentName) classParents.set(cKey, stmt.parentName.toLowerCase());
       const fMap = new Map<string, string>();
+      const ownProps: { name: string; type: TypeSpec }[] = [];
       for (const p of stmt.properties) {
         fMap.set(p.name.toLowerCase(), normalizeTypeName(p.type));
+        ownProps.push({ name: p.name, type: p.type });
       }
       recordFieldTypes.set(cKey, fMap);
+      classPropertiesMap.set(cKey, ownProps);
       const mMap = new Map<string, string>();
+      const mNames = new Set<string>();
+      const mMeta = new Map<string, { kind: 'procedure' | 'function'; arity: number; returnType?: string }>();
       for (const m of stmt.methods) {
+        const mk = m.name.toLowerCase();
+        mNames.add(mk);
+        mMeta.set(mk, {
+          kind: m.kind,
+          arity: m.params.length,
+          returnType: m.returnType ? normalizeTypeName(m.returnType) : undefined,
+        });
         if (m.kind === 'function' && m.returnType) {
-          mMap.set(m.name.toLowerCase(), normalizeTypeName(m.returnType));
+          mMap.set(mk, normalizeTypeName(m.returnType));
         }
       }
       classMethodReturnTypes.set(cKey, mMap);
+      classMethodNames.set(cKey, mNames);
+      classMethodMeta.set(cKey, mMeta);
     }
     if (stmt.kind === 'type') {
       const tKey = stmt.def.name.toLowerCase();
@@ -662,9 +688,40 @@ export function lintPseudocode(source: string): LintReport {
     }
   };
 
-  const checkUnknownCall = (calleeName: string, line: number, argCount: number) => {
+  const lookupClassMethodMeta = (
+    classKey: string | null | undefined,
+    methodKey: string
+  ): { kind: 'procedure' | 'function'; arity: number; returnType?: string } | null => {
+    let cur: string | undefined = classKey ?? undefined;
+    const guard = new Set<string>();
+    while (cur && !guard.has(cur)) {
+      guard.add(cur);
+      const found = classMethodMeta.get(cur)?.get(methodKey);
+      if (found) return found;
+      cur = classParents.get(cur);
+    }
+    return null;
+  };
+
+  const checkUnknownCall = (calleeName: string, line: number, argCount: number, activeClassKey?: string | null) => {
     const upper = calleeName.toUpperCase();
     const lower = calleeName.toLowerCase();
+    const classMethod = lookupClassMethodMeta(activeClassKey, lower);
+    if (classMethod) {
+      if (argCount !== classMethod.arity) {
+        add(
+          makeIssue(
+            'wrong-arg-count',
+            'error',
+            line,
+            `'${calleeName}' expects ${classMethod.arity} argument(s), got ${argCount}.`,
+            'Guide §8.1–§8.2, pp. 22–23'
+          )
+        );
+      }
+      return;
+    }
+
     const userKind = routineKinds.get(lower);
 
     if (userKind) {
@@ -743,23 +800,13 @@ export function lintPseudocode(source: string): LintReport {
     return false;
   };
 
-  // Simple expression string-type inference for Rule 6 (& vs +)
-  const looksStringExpr = (e: Expr): boolean => {
-    if (e.kind === 'literal' && (e.value.kind === 'string' || e.value.kind === 'char')) return true;
-    if (e.kind === 'call' && e.callee.kind === 'ident') {
-      const u = e.callee.name.toUpperCase();
-      return ['LEFT', 'RIGHT', 'MID', 'TO_UPPER', 'TO_LOWER', 'NUM_TO_STR', 'UCASE', 'LCASE', 'CHR'].includes(u);
-    }
-    if (e.kind === 'binary' && e.op === '&') return true;
-    return false;
-  };
-
   const inspectExpr = (
     e: Expr,
     declaredScope: Set<string>,
     scopeTypes: Map<string, string>,
     scopeArrayElems: Map<string, string>,
-    inClass = false
+    inClass = false,
+    activeClassKey: string | null = null
   ) => {
     if (e.kind === 'binary') {
       const lt = inferExprType(e.left, scopeTypes, scopeArrayElems);
@@ -846,8 +893,8 @@ export function lintPseudocode(source: string): LintReport {
         }
       }
 
-      inspectExpr(e.left, declaredScope, scopeTypes, scopeArrayElems, inClass);
-      inspectExpr(e.right, declaredScope, scopeTypes, scopeArrayElems, inClass);
+      inspectExpr(e.left, declaredScope, scopeTypes, scopeArrayElems, inClass, activeClassKey);
+      inspectExpr(e.right, declaredScope, scopeTypes, scopeArrayElems, inClass, activeClassKey);
     } else if (e.kind === 'unary') {
       if (e.op === 'NOT') {
         const ot = inferExprType(e.operand, scopeTypes, scopeArrayElems);
@@ -863,19 +910,20 @@ export function lintPseudocode(source: string): LintReport {
           );
         }
       }
-      inspectExpr(e.operand, declaredScope, scopeTypes, scopeArrayElems, inClass);
+      inspectExpr(e.operand, declaredScope, scopeTypes, scopeArrayElems, inClass, activeClassKey);
     } else if (e.kind === 'deref') {
-      inspectExpr(e.operand, declaredScope, scopeTypes, scopeArrayElems, inClass);
+      inspectExpr(e.operand, declaredScope, scopeTypes, scopeArrayElems, inClass, activeClassKey);
     } else if (e.kind === 'index') {
-      inspectExpr(e.target, declaredScope, scopeTypes, scopeArrayElems, inClass);
-      e.indices.forEach((idx) => inspectExpr(idx, declaredScope, scopeTypes, scopeArrayElems, inClass));
+      inspectExpr(e.target, declaredScope, scopeTypes, scopeArrayElems, inClass, activeClassKey);
+      e.indices.forEach((idx) => inspectExpr(idx, declaredScope, scopeTypes, scopeArrayElems, inClass, activeClassKey));
     } else if (e.kind === 'member') {
-      inspectExpr(e.target, declaredScope, scopeTypes, scopeArrayElems, inClass);
+      inspectExpr(e.target, declaredScope, scopeTypes, scopeArrayElems, inClass, activeClassKey);
     } else if (e.kind === 'call') {
       if (e.callee.kind === 'ident') {
         const lower = e.callee.name.toLowerCase();
         const upper = e.callee.name.toUpperCase();
-        const rKind = routineKinds.get(lower);
+        const classMethod = lookupClassMethodMeta(activeClassKey, lower);
+        const rKind = classMethod?.kind ?? routineKinds.get(lower);
 
         if (rKind === 'procedure') {
           add(
@@ -893,7 +941,7 @@ export function lintPseudocode(source: string): LintReport {
           (upper === 'PRINT' || upper === 'LEN') &&
           seen.has(`python-leak:${e.line}`);
         if (!alreadyPythonLeak) {
-          checkUnknownCall(e.callee.name, e.line, e.args.length);
+          checkUnknownCall(e.callee.name, e.line, e.args.length, activeClassKey);
         }
 
         // Static type checks for official built-in functions
@@ -950,6 +998,24 @@ export function lintPseudocode(source: string): LintReport {
             if (argTypes[0] !== null && argTypes[0] !== 'DATE') {
               add(makeIssue('type-mismatch', 'error', e.line, `Function '${upper}' expects a DATE argument, got ${argTypes[0]}.`, 'Paper 2 Insert'));
             }
+          } else if (upper === 'DIV' || upper === 'MOD') {
+            if (argTypes[0] !== null && argTypes[0] !== 'INTEGER' && argTypes[0] !== 'NUMBER') {
+              add(makeIssue('type-mismatch', 'error', e.line, `Function '${upper}' expects INTEGER arguments, got ${argTypes[0]}.`, 'Guide §5.2, p. 15'));
+            }
+            if (argTypes[1] !== null && argTypes[1] !== 'INTEGER' && argTypes[1] !== 'NUMBER') {
+              add(makeIssue('type-mismatch', 'error', e.line, `Function '${upper}' expects INTEGER arguments, got ${argTypes[1]}.`, 'Guide §5.2, p. 15'));
+            }
+          } else if (upper === 'SETDATE') {
+            for (let ai = 0; ai < 3; ai++) {
+              if (argTypes[ai] !== null && argTypes[ai] !== 'INTEGER' && argTypes[ai] !== 'NUMBER') {
+                add(makeIssue('type-mismatch', 'error', e.line, `Function 'SETDATE' expects INTEGER arguments, got ${argTypes[ai]}.`, 'Paper 2 Insert'));
+                break;
+              }
+            }
+          } else if (upper === 'EOF') {
+            if (argTypes[0] !== null && !isStringLikeType(argTypes[0])) {
+              add(makeIssue('type-mismatch', 'error', e.line, `Function 'EOF' expects a STRING file identifier, got ${argTypes[0]}.`, 'Guide §9.1, p. 25'));
+            }
           }
         }
 
@@ -965,9 +1031,9 @@ export function lintPseudocode(source: string): LintReport {
           );
         }
       } else {
-        inspectExpr(e.callee, declaredScope, scopeTypes, scopeArrayElems, inClass);
+        inspectExpr(e.callee, declaredScope, scopeTypes, scopeArrayElems, inClass, activeClassKey);
       }
-      e.args.forEach((a) => inspectExpr(a, declaredScope, scopeTypes, scopeArrayElems, inClass));
+      e.args.forEach((a) => inspectExpr(a, declaredScope, scopeTypes, scopeArrayElems, inClass, activeClassKey));
     } else if (e.kind === 'new') {
       if (!classNames.has(e.className.toLowerCase())) {
         add(
@@ -1022,6 +1088,23 @@ export function lintPseudocode(source: string): LintReport {
     return false;
   };
 
+  const fileKeyFromExpr = (expr: Expr): { key: string; display: string } | null => {
+    if (expr.kind === 'literal' && (expr.value.kind === 'string' || expr.value.kind === 'char')) {
+      return { key: `lit:${expr.value.value.toLowerCase()}`, display: `"${expr.value.value}"` };
+    }
+    if (expr.kind === 'ident') {
+      return { key: `var:${expr.name.toLowerCase()}`, display: expr.name };
+    }
+    return null;
+  };
+
+  type RoutineCtx = {
+    kind: 'procedure' | 'function';
+    name: string;
+    returnType?: string;
+    classKey?: string | null;
+  } | null;
+
   const inspectStmt = (
     stmt: Stmt,
     scope: Set<string>,
@@ -1029,7 +1112,8 @@ export function lintPseudocode(source: string): LintReport {
     scopeTypes: Map<string, string>,
     scopeArrayElems: Map<string, string>,
     inClass = false,
-    isTopLevel = false
+    isTopLevel = false,
+    currentRoutine: RoutineCtx = null
   ) => {
     switch (stmt.kind) {
       case 'declare': {
@@ -1114,23 +1198,50 @@ export function lintPseudocode(source: string): LintReport {
             else scope.add(lower);
           }
         } else {
-          inspectExpr(stmt.target, scope, scopeTypes, scopeArrayElems, inClass);
+          inspectExpr(stmt.target, scope, scopeTypes, scopeArrayElems, inClass, currentRoutine?.classKey ?? null);
         }
-        inspectExpr(stmt.value, scope, scopeTypes, scopeArrayElems, inClass);
+        inspectExpr(stmt.value, scope, scopeTypes, scopeArrayElems, inClass, currentRoutine?.classKey ?? null);
 
         // Static assignment type check
         const tType = inferExprType(stmt.target, scopeTypes, scopeArrayElems);
         const vType = inferExprType(stmt.value, scopeTypes, scopeArrayElems);
-        if (tType && vType && isPrimitiveType(tType) && !isAssignable(tType, vType, stmt.value)) {
-          add(
-            makeIssue(
-              'type-mismatch',
-              'error',
-              stmt.line,
-              `Type mismatch: cannot assign ${vType} to ${tType}.`,
-              'Guide §2.6, p. 9'
-            )
-          );
+        if (tType && vType) {
+          if (isPrimitiveType(tType) && !isAssignable(tType, vType, stmt.value)) {
+            add(
+              makeIssue(
+                'type-mismatch',
+                'error',
+                stmt.line,
+                `Type mismatch: cannot assign ${vType} to ${tType}.`,
+                'Guide §2.6, p. 9'
+              )
+            );
+          } else if (tType === 'ARRAY' && vType !== 'ARRAY') {
+            add(
+              makeIssue(
+                'type-mismatch',
+                'error',
+                stmt.line,
+                `Type mismatch: cannot assign ${vType} to ARRAY.`,
+                'Guide §3.2, p. 11'
+              )
+            );
+          } else if (
+            !isPrimitiveType(tType) &&
+            tType !== 'ARRAY' &&
+            tType !== 'ENUM' &&
+            isPrimitiveType(vType)
+          ) {
+            add(
+              makeIssue(
+                'type-mismatch',
+                'error',
+                stmt.line,
+                `Type mismatch: cannot assign ${vType} to ${tType}.`,
+                'Guide §2.6, p. 9'
+              )
+            );
+          }
         }
         break;
       }
@@ -1165,7 +1276,7 @@ export function lintPseudocode(source: string): LintReport {
         break;
       }
       case 'output': {
-        stmt.values.forEach((v) => inspectExpr(v, scope, scopeTypes, scopeArrayElems, inClass));
+        stmt.values.forEach((v) => inspectExpr(v, scope, scopeTypes, scopeArrayElems, inClass, currentRoutine?.classKey ?? null));
         break;
       }
       case 'if': {
@@ -1181,14 +1292,14 @@ export function lintPseudocode(source: string): LintReport {
             )
           );
         }
-        inspectExpr(stmt.condition, scope, scopeTypes, scopeArrayElems, inClass);
+        inspectExpr(stmt.condition, scope, scopeTypes, scopeArrayElems, inClass, currentRoutine?.classKey ?? null);
         checkBlockIndentation(stmt.line, stmt.thenBranch, 'IF');
-        stmt.thenBranch.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
+        stmt.thenBranch.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass, false, currentRoutine));
         if (stmt.elseBranch.length > 0 && !(stmt.elseBranch.length === 1 && stmt.elseBranch[0].kind === 'if' && lines[stmt.elseBranch[0].line - 1]?.match(/\bELSE\s+IF\b/i))) {
           const elseLine = stmt.elseLine ?? stmt.line;
           checkBlockIndentation(elseLine, stmt.elseBranch, 'ELSE');
         }
-        stmt.elseBranch.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
+        stmt.elseBranch.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass, false, currentRoutine));
         break;
       }
       case 'case': {
@@ -1207,13 +1318,23 @@ export function lintPseudocode(source: string): LintReport {
           }
           if (b.value) inspectExpr(b.value, scope, scopeTypes, scopeArrayElems, inClass);
           if (b.rangeEnd) inspectExpr(b.rangeEnd, scope, scopeTypes, scopeArrayElems, inClass);
-          b.body.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
+          b.body.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass, false, currentRoutine));
         });
         break;
       }
       case 'for': {
         const lower = stmt.varName.toLowerCase();
-        if (!inClass && !scope.has(lower) && !globalDeclared.has(lower)) {
+        if (constants.has(lower) || globalConstants.has(lower)) {
+          add(
+            makeIssue(
+              'constant-reassign',
+              'error',
+              stmt.line,
+              `Cannot use CONSTANT '${stmt.varName}' as a FOR loop counter.`,
+              'Guide §2.5 & §7.1'
+            )
+          );
+        } else if (!inClass && !scope.has(lower) && !globalDeclared.has(lower)) {
           add(
             makeIssue(
               'undeclared-variable',
@@ -1226,6 +1347,19 @@ export function lintPseudocode(source: string): LintReport {
           );
           scope.add(lower);
           scopeTypes.set(lower, 'INTEGER');
+        } else {
+          const counterType = scopeTypes.get(lower) ?? globalTypes.get(lower) ?? null;
+          if (counterType && counterType !== 'INTEGER' && counterType !== 'NUMBER') {
+            add(
+              makeIssue(
+                'type-mismatch',
+                'error',
+                stmt.line,
+                `FOR loop counter '${stmt.varName}' must be INTEGER, got ${counterType}.`,
+                'Guide §7.1, p. 20'
+              )
+            );
+          }
         }
         if (stmt.usedEndFor) {
           add(
@@ -1259,21 +1393,33 @@ export function lintPseudocode(source: string): LintReport {
             )
           );
         }
-        inspectExpr(stmt.start, scope, scopeTypes, scopeArrayElems, inClass);
-        inspectExpr(stmt.end, scope, scopeTypes, scopeArrayElems, inClass);
-        if (stmt.step) inspectExpr(stmt.step, scope, scopeTypes, scopeArrayElems, inClass);
+        const startT = inferExprType(stmt.start, scopeTypes, scopeArrayElems);
+        const endT = inferExprType(stmt.end, scopeTypes, scopeArrayElems);
+        const stepT = stmt.step ? inferExprType(stmt.step, scopeTypes, scopeArrayElems) : null;
+        if (startT !== null && startT !== 'INTEGER' && startT !== 'NUMBER') {
+          add(makeIssue('type-mismatch', 'error', stmt.line, `FOR start value must be INTEGER, got ${startT}.`, 'Guide §7.1, p. 20'));
+        }
+        if (endT !== null && endT !== 'INTEGER' && endT !== 'NUMBER') {
+          add(makeIssue('type-mismatch', 'error', stmt.line, `FOR end value must be INTEGER, got ${endT}.`, 'Guide §7.1, p. 20'));
+        }
+        if (stepT !== null && stepT !== 'INTEGER' && stepT !== 'NUMBER') {
+          add(makeIssue('type-mismatch', 'error', stmt.line, `FOR STEP value must be INTEGER, got ${stepT}.`, 'Guide §7.1, p. 20'));
+        }
+        inspectExpr(stmt.start, scope, scopeTypes, scopeArrayElems, inClass, currentRoutine?.classKey ?? null);
+        inspectExpr(stmt.end, scope, scopeTypes, scopeArrayElems, inClass, currentRoutine?.classKey ?? null);
+        if (stmt.step) inspectExpr(stmt.step, scope, scopeTypes, scopeArrayElems, inClass, currentRoutine?.classKey ?? null);
         checkBlockIndentation(stmt.line, stmt.body, 'FOR');
-        stmt.body.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
+        stmt.body.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass, false, currentRoutine));
         break;
       }
       case 'repeat': {
         checkBlockIndentation(stmt.line, stmt.body, 'REPEAT');
-        stmt.body.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
+        stmt.body.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass, false, currentRoutine));
         const untilT = inferExprType(stmt.until, scopeTypes, scopeArrayElems);
         if (untilT !== null && untilT !== 'BOOLEAN') {
           add(makeIssue('type-mismatch', 'error', stmt.endLine, `UNTIL condition must be BOOLEAN (got ${untilT}).`, 'Guide §7.2, p. 21'));
         }
-        inspectExpr(stmt.until, scope, scopeTypes, scopeArrayElems, inClass);
+        inspectExpr(stmt.until, scope, scopeTypes, scopeArrayElems, inClass, currentRoutine?.classKey ?? null);
         break;
       }
       case 'while': {
@@ -1293,9 +1439,9 @@ export function lintPseudocode(source: string): LintReport {
         if (whileT !== null && whileT !== 'BOOLEAN') {
           add(makeIssue('type-mismatch', 'error', stmt.line, `WHILE condition must be BOOLEAN (got ${whileT}).`, 'Guide §7.3, p. 21'));
         }
-        inspectExpr(stmt.condition, scope, scopeTypes, scopeArrayElems, inClass);
+        inspectExpr(stmt.condition, scope, scopeTypes, scopeArrayElems, inClass, currentRoutine?.classKey ?? null);
         checkBlockIndentation(stmt.line, stmt.body, 'WHILE');
-        stmt.body.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass));
+        stmt.body.forEach((s) => inspectStmt(s, scope, constants, scopeTypes, scopeArrayElems, inClass, false, currentRoutine));
         break;
       }
       case 'procedure': {
@@ -1311,7 +1457,8 @@ export function lintPseudocode(source: string): LintReport {
           if (p.type.kind === 'array') localArrElems.set(pk, normalizeTypeName(p.type.elementType));
         });
         checkBlockIndentation(stmt.line, stmt.body, 'PROCEDURE');
-        stmt.body.forEach((s) => inspectStmt(s, local, localConsts, localTypes, localArrElems, inClass));
+        const procCtx: RoutineCtx = { kind: 'procedure', name: stmt.name };
+        stmt.body.forEach((s) => inspectStmt(s, local, localConsts, localTypes, localArrElems, inClass, false, procCtx));
         break;
       }
       case 'function': {
@@ -1350,7 +1497,8 @@ export function lintPseudocode(source: string): LintReport {
           );
         }
         checkBlockIndentation(stmt.line, stmt.body, 'FUNCTION');
-        stmt.body.forEach((s) => inspectStmt(s, local, localConsts, localTypes, localArrElems, inClass));
+        const fnCtx: RoutineCtx = { kind: 'function', name: stmt.name, returnType: normalizeTypeName(stmt.returnType) };
+        stmt.body.forEach((s) => inspectStmt(s, local, localConsts, localTypes, localArrElems, inClass, false, fnCtx));
         break;
       }
       case 'call': {
@@ -1406,26 +1554,78 @@ export function lintPseudocode(source: string): LintReport {
           }
 
           if (!alreadyPythonLeak) {
-            checkUnknownCall(stmt.callee.name, stmt.line, stmt.args.length);
+            checkUnknownCall(stmt.callee.name, stmt.line, stmt.args.length, currentRoutine?.classKey);
           }
+        } else {
+          inspectExpr(stmt.callee, scope, scopeTypes, scopeArrayElems, inClass, currentRoutine?.classKey ?? null);
         }
-        stmt.args.forEach((a) => inspectExpr(a, scope, scopeTypes, scopeArrayElems, inClass));
+        stmt.args.forEach((a) => inspectExpr(a, scope, scopeTypes, scopeArrayElems, inClass, currentRoutine?.classKey ?? null));
         break;
       }
       case 'return': {
-        if (stmt.value) inspectExpr(stmt.value, scope, scopeTypes, scopeArrayElems, inClass);
+        if (!currentRoutine) {
+          add(
+            makeIssue(
+              'return-outside-function',
+              'error',
+              stmt.line,
+              'RETURN statement can only be used inside a FUNCTION.',
+              'Guide §8.2, p. 23'
+            )
+          );
+        } else if (currentRoutine.kind === 'procedure') {
+          if (stmt.value) {
+            add(
+              makeIssue(
+                'return-in-procedure',
+                'error',
+                stmt.line,
+                `PROCEDURE '${currentRoutine.name}' cannot return a value. Use a FUNCTION ... RETURNS <type> instead.`,
+                'Guide §8.1–§8.2, pp. 22–23'
+              )
+            );
+          }
+        } else if (currentRoutine.kind === 'function') {
+          if (!stmt.value) {
+            add(
+              makeIssue(
+                'missing-return-value',
+                'error',
+                stmt.line,
+                `RETURN inside FUNCTION '${currentRoutine.name}' must specify a value.`,
+                'Guide §8.2, p. 23'
+              )
+            );
+          } else if (currentRoutine.returnType) {
+            const retT = inferExprType(stmt.value, scopeTypes, scopeArrayElems);
+            if (retT && isPrimitiveType(currentRoutine.returnType) && !isAssignable(currentRoutine.returnType, retT, stmt.value)) {
+              add(
+                makeIssue(
+                  'type-mismatch',
+                  'error',
+                  stmt.line,
+                  `RETURN type mismatch in FUNCTION '${currentRoutine.name}': expected ${currentRoutine.returnType}, got ${retT}.`,
+                  'Guide §8.2, p. 23'
+                )
+              );
+            }
+          }
+        }
+        if (stmt.value) inspectExpr(stmt.value, scope, scopeTypes, scopeArrayElems, inClass, currentRoutine?.classKey ?? null);
         break;
       }
       case 'openfile': {
-        if (stmt.file.kind === 'literal' && stmt.file.value.kind === 'string') {
-          openFiles.set(stmt.file.value.value.toLowerCase(), stmt.line);
+        const fk = fileKeyFromExpr(stmt.file);
+        if (fk && !openedFiles.has(fk.key)) {
+          openedFiles.set(fk.key, { line: stmt.line, display: fk.display });
         }
         inspectExpr(stmt.file, scope, scopeTypes, scopeArrayElems, inClass);
         break;
       }
       case 'closefile': {
-        if (stmt.file.kind === 'literal' && stmt.file.value.kind === 'string') {
-          openFiles.delete(stmt.file.value.value.toLowerCase());
+        const fk = fileKeyFromExpr(stmt.file);
+        if (fk) {
+          closedFiles.add(fk.key);
         }
         inspectExpr(stmt.file, scope, scopeTypes, scopeArrayElems, inClass);
         break;
@@ -1460,6 +1660,7 @@ export function lintPseudocode(source: string): LintReport {
         const classConsts = new Set<string>(constants);
         const classTypes = new Map<string, string>(scopeTypes);
         const classArrElems = new Map<string, string>(scopeArrayElems);
+        const selfKey = stmt.name.toLowerCase();
         if (stmt.parentName && !classNames.has(stmt.parentName.toLowerCase())) {
           add(
             makeIssue(
@@ -1471,12 +1672,46 @@ export function lintPseudocode(source: string): LintReport {
             )
           );
         }
+        // Walk inheritance chain with cycle guard to inherit properties & method names
+        const visitedAncestors = new Set<string>([selfKey]);
+        let ancestorKey = stmt.parentName?.toLowerCase();
+        while (ancestorKey) {
+          if (visitedAncestors.has(ancestorKey)) {
+            add(
+              makeIssue(
+                'circular-inheritance',
+                'error',
+                stmt.line,
+                `Circular inheritance detected involving class '${stmt.name}'.`,
+                'Guide §10.2, p. 28'
+              )
+            );
+            break;
+          }
+          visitedAncestors.add(ancestorKey);
+          const ancProps = classPropertiesMap.get(ancestorKey) ?? [];
+          for (const ap of ancProps) {
+            const pk = ap.name.toLowerCase();
+            classScope.add(pk);
+            classTypes.set(pk, normalizeTypeName(ap.type));
+            if (ap.type.kind === 'array') classArrElems.set(pk, normalizeTypeName(ap.type.elementType));
+          }
+          const ancMethods = classMethodNames.get(ancestorKey);
+          if (ancMethods) {
+            ancMethods.forEach((mn) => classScope.add(mn));
+          }
+          ancestorKey = classParents.get(ancestorKey);
+        }
+
         stmt.properties.forEach((p) => {
           validateTypeSpec(p.type, p.line);
           const pk = p.name.toLowerCase();
           classScope.add(pk);
           classTypes.set(pk, normalizeTypeName(p.type));
           if (p.type.kind === 'array') classArrElems.set(pk, normalizeTypeName(p.type.elementType));
+        });
+        stmt.methods.forEach((m) => {
+          classScope.add(m.name.toLowerCase());
         });
         stmt.methods.forEach((m) => {
           const mScope = new Set<string>(classScope);
@@ -1488,6 +1723,17 @@ export function lintPseudocode(source: string): LintReport {
             mScope.add(pk);
             mTypes.set(pk, normalizeTypeName(p.type));
             if (p.type.kind === 'array') mArrElems.set(pk, normalizeTypeName(p.type.elementType));
+            if (m.kind === 'function' && p.passBy === 'BYREF') {
+              add(
+                makeIssue(
+                  'function-byref',
+                  'error',
+                  p.line,
+                  `Parameters should NOT be passed BYREF to a FUNCTION ('${p.name}' in method '${m.name}').`,
+                  'Guide §8.3, p. 24'
+                )
+              );
+            }
           });
           if (m.returnType) validateTypeSpec(m.returnType, m.line);
           if (m.kind === 'function' && !containsReturn(m.body)) {
@@ -1502,7 +1748,13 @@ export function lintPseudocode(source: string): LintReport {
             );
           }
           checkBlockIndentation(m.line, m.body, `method ${m.name}`);
-          m.body.forEach((s) => inspectStmt(s, mScope, classConsts, mTypes, mArrElems, true));
+          const mCtx: RoutineCtx = {
+            kind: m.kind,
+            name: m.name,
+            returnType: m.returnType ? normalizeTypeName(m.returnType) : undefined,
+            classKey: selfKey,
+          };
+          m.body.forEach((s) => inspectStmt(s, mScope, classConsts, mTypes, mArrElems, false, false, mCtx));
         });
         break;
       }
@@ -1536,18 +1788,20 @@ export function lintPseudocode(source: string): LintReport {
     inspectStmt(stmt, globalDeclared, globalConstants, globalTypes, globalArrayElemTypes, false, true);
   }
 
-  // Rule 14: Unclosed files (upgraded to error — Guide §9.1 requires CLOSEFILE)
-  openFiles.forEach((line, fname) => {
-    add(
-      makeIssue(
-        'unclosed-file',
-        'error',
-        line,
-        `File "${fname}" was opened but never closed with CLOSEFILE.`,
-        'Guide §9.1, p. 25',
-        `Add: CLOSEFILE "${fname}"`
-      )
-    );
+  // Rule 14: Unclosed files (cross-procedure safe, covers literals and variables)
+  openedFiles.forEach((info, key) => {
+    if (!closedFiles.has(key)) {
+      add(
+        makeIssue(
+          'unclosed-file',
+          'error',
+          info.line,
+          `File ${info.display} was opened but never closed with CLOSEFILE.`,
+          'Guide §9.1, p. 25',
+          `Add: CLOSEFILE ${info.display}`
+        )
+      );
+    }
   });
 
   // Sort issues by line number

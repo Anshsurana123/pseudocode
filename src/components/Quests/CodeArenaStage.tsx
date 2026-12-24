@@ -13,6 +13,7 @@ import { executePseudocode, gradeSolution, lintPseudocode } from '../../engine';
 import type { GradeResult } from '../../engine/types';
 import type { CodeQuest } from '../../data/types';
 import { useGameStore } from '../../state/useGameStore';
+import { InlineText } from '../Common/InlineText';
 import { VictoryModal } from '../Common/VictoryModal';
 import { ExecutionPanel } from '../Editor/ExecutionPanel';
 import { PseudoEditor } from '../Editor/PseudoEditor';
@@ -33,6 +34,8 @@ export const CodeArenaStage: React.FC<CodeArenaStageProps> = ({ quest, onBack, o
   const [grade, setGrade] = useState<GradeResult | null>(null);
   const [hintsShown, setHintsShown] = useState(0);
   const [showSolution, setShowSolution] = useState(false);
+  const [viewedModelAnswer, setViewedModelAnswer] = useState(false);
+  const [loadedModelAnswer, setLoadedModelAnswer] = useState(false);
   const [victory, setVictory] = useState<{ stars: 1 | 2 | 3; xp: number; badges: string[]; score: number } | null>(null);
 
   const lint = useMemo(() => lintPseudocode(code), [code]);
@@ -50,15 +53,18 @@ export const CodeArenaStage: React.FC<CodeArenaStageProps> = ({ quest, onBack, o
   };
 
   const handleSubmit = () => {
-    const g = gradeSolution(code, quest.testCases, hintsShown, { seed: 42 });
+    const effectiveHints = hintsShown + (viewedModelAnswer ? 1 : 0);
+    const g = gradeSolution(code, quest.testCases, effectiveHints, { seed: 42 });
     setGrade(g);
     setExecution(g.execution);
     setStepIdx(Math.max(0, g.execution.steps.length - 1));
 
     if (g.passed) {
       playSound('victory');
-      const finalStars: 1 | 2 | 3 = g.stars === 0 ? 1 : g.stars;
-      const res = completeQuest(quest.id, finalStars, g.lint.complianceScore, hintsShown, quest.xpReward);
+      let finalStars: 1 | 2 | 3 = g.stars === 0 ? 1 : g.stars;
+      if (loadedModelAnswer) finalStars = 1;
+      else if (viewedModelAnswer && finalStars > 2) finalStars = 2;
+      const res = completeQuest(quest.id, finalStars, g.lint.complianceScore, effectiveHints, quest.xpReward);
       setVictory({ stars: finalStars, xp: res.xpEarned, badges: res.newAchievements, score: g.lint.complianceScore });
     } else {
       playSound('error');
@@ -94,12 +100,14 @@ export const CodeArenaStage: React.FC<CodeArenaStageProps> = ({ quest, onBack, o
           {quest.isBoss ? 'Grand Synthesis Final Boss' : 'Code Arena Challenge'}
         </div>
         <h1 className="font-display font-bold text-2xl mt-1">{quest.title}</h1>
-        <p className="text-sm mt-1.5 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{quest.prompt}</p>
+        <p className="text-sm mt-1.5 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          <InlineText text={quest.prompt} />
+        </p>
         <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
           {quest.specBullets.map((b, i) => (
             <li key={i} className="flex items-start gap-2" style={{ color: 'var(--text-secondary)' }}>
               <span className="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0" style={{ backgroundColor: 'var(--accent)' }} />
-              {b}
+              <InlineText text={b} />
             </li>
           ))}
         </ul>
@@ -133,7 +141,10 @@ export const CodeArenaStage: React.FC<CodeArenaStageProps> = ({ quest, onBack, o
               <Lightbulb className="w-4 h-4" /> Hint ({hintsShown}/{quest.hints.length})
             </button>
             <button
-              onClick={() => setShowSolution(!showSolution)}
+              onClick={() => {
+                if (!showSolution) setViewedModelAnswer(true);
+                setShowSolution(!showSolution);
+              }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer"
               style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-secondary)' }}
             >
@@ -142,6 +153,9 @@ export const CodeArenaStage: React.FC<CodeArenaStageProps> = ({ quest, onBack, o
             <button
               onClick={() => {
                 setCode(quest.starterCode);
+                setInputText((quest.defaultInputs ?? []).join('\n'));
+                setExecution(null);
+                setStepIdx(0);
                 setGrade(null);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer"
@@ -155,7 +169,7 @@ export const CodeArenaStage: React.FC<CodeArenaStageProps> = ({ quest, onBack, o
             <div className="p-3.5 rounded-xl border text-xs space-y-1.5" style={{ backgroundColor: 'var(--amber-soft)', borderColor: 'var(--amber)' }}>
               {quest.hints.slice(0, hintsShown).map((h, i) => (
                 <div key={i}>
-                  <strong>Hint {i + 1}:</strong> {h}
+                  <strong>Hint {i + 1}:</strong> <InlineText text={h} />
                 </div>
               ))}
             </div>
@@ -170,6 +184,8 @@ export const CodeArenaStage: React.FC<CodeArenaStageProps> = ({ quest, onBack, o
                 <button
                   onClick={() => {
                     setCode(quest.referenceSolution);
+                    setViewedModelAnswer(true);
+                    setLoadedModelAnswer(true);
                     setGrade(null);
                     playSound('click');
                   }}
@@ -256,12 +272,12 @@ export const CodeArenaStage: React.FC<CodeArenaStageProps> = ({ quest, onBack, o
                         ) : (
                           <span className="w-3.5 h-3.5 rounded-full border inline-block shrink-0" style={{ borderColor: 'var(--border)' }} />
                         )}
-                        {tc.hidden && !res ? 'Hidden Edge Case' : tc.label}
+                        {tc.hidden ? 'Hidden Edge Case' : tc.label}
                       </span>
                     </div>
                     {res && !res.passed && res.reason && (
                       <div className="text-[11px] mt-1" style={{ color: 'var(--rose)' }}>
-                        {res.reason}
+                        {tc.hidden ? 'Failed hidden edge-case check. Re-read the specification and boundary cases.' : res.reason}
                       </div>
                     )}
                   </div>

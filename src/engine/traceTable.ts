@@ -36,6 +36,7 @@ export function buildTraceTable(
   }
 
   const prevValues: Record<string, string> = {};
+  const seenExplicit = new Set<string>();
   const sparseRows: TraceTableRow[] = [];
   const fullRows: TraceTableRow[] = [];
 
@@ -108,11 +109,19 @@ export function buildTraceTable(
         if (v) currentVal = v.value;
       }
 
+      const normCol = col.toLowerCase().replace(/\s+/g, '');
+      const wasExplicitlyChanged = step.changedVars.some(
+        (cv) => cv.toLowerCase().replace(/\s+/g, '') === normCol
+      );
+
       fullCells[col] = currentVal;
-      if (currentVal !== '' && prevValues[col] !== currentVal) {
-        sparseCells[col] = currentVal;
+      const valueChanged = prevValues[col] !== currentVal;
+      const firstExplicitAssign = wasExplicitlyChanged && !seenExplicit.has(col);
+      if ((currentVal !== '' && valueChanged) || (wasExplicitlyChanged && (valueChanged || firstExplicitAssign))) {
+        sparseCells[col] = currentVal === '' ? '""' : currentVal;
         changedCols.push(col);
         prevValues[col] = currentVal;
+        seenExplicit.add(col);
       } else {
         sparseCells[col] = '';
       }

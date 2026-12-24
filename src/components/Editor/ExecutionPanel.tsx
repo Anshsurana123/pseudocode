@@ -346,19 +346,25 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
                     </div>
                   ) : (
                     <div className="font-mono-code text-[11px] space-y-1">
-                      {Object.entries(f.records).map(([addr, rec]) => (
-                        <div
-                          key={addr}
-                          className="flex gap-2 px-2 py-1 rounded border"
-                          style={{
-                            backgroundColor: Number(addr) === f.seekPointer ? 'var(--accent-soft)' : 'var(--bg-editor)',
-                            borderColor: Number(addr) === f.seekPointer ? 'var(--accent)' : 'var(--border-subtle)',
-                          }}
-                        >
-                          <span className="font-bold">@{addr}</span>
-                          <span>{JSON.stringify(rec)}</span>
+                      {Object.keys(f.records).length === 0 ? (
+                        <div className="p-2 text-center" style={{ color: 'var(--text-muted)' }}>
+                          (no records)
                         </div>
-                      ))}
+                      ) : (
+                        Object.entries(f.records).map(([addr, rec]) => (
+                          <div
+                            key={addr}
+                            className="flex gap-2 px-2 py-1 rounded border"
+                            style={{
+                              backgroundColor: Number(addr) === f.seekPointer ? 'var(--accent-soft)' : 'var(--bg-editor)',
+                              borderColor: Number(addr) === f.seekPointer ? 'var(--accent)' : 'var(--border-subtle)',
+                            }}
+                          >
+                            <span className="font-bold">@{addr}</span>
+                            <span>{JSON.stringify(rec)}</span>
+                          </div>
+                        ))
+                      )}
                     </div>
                   )}
                 </div>
@@ -379,60 +385,62 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 100% Cambridge 9618 Compliance! No examiner warnings found.
               </div>
-            ) : lint.issues.length === 0 && hasRuntimeError ? (
-              execution!.errors.map((err, idx) => (
-                <div
-                  key={`rt-${idx}`}
-                  className="flex items-start gap-2 p-2.5 rounded-lg border text-xs"
-                  style={{ backgroundColor: 'var(--rose-soft)', borderColor: 'var(--border-subtle)' }}
-                >
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--rose)' }} />
-                  <div className="min-w-0">
-                    <div className="font-semibold">
-                      {err.line > 0 ? `Line ${err.line}: ` : ''}
-                      {err.message}
-                    </div>
-                    {err.guideRef && (
-                      <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                        {err.guideRef}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))
             ) : (
-              lint.issues.map((iss) => (
-                <div
-                  key={iss.id}
-                  className="flex items-start gap-2 p-2.5 rounded-lg border text-xs"
-                  style={{
-                    backgroundColor:
-                      iss.severity === 'error'
-                        ? 'var(--rose-soft)'
-                        : iss.severity === 'warning'
-                          ? 'var(--amber-soft)'
-                          : 'var(--sky-soft)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
-                >
-                  {iss.severity === 'error' ? (
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--rose)' }} />
-                  ) : iss.severity === 'warning' ? (
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--amber)' }} />
-                  ) : (
-                    <Info className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--sky)' }} />
-                  )}
-                  <div className="min-w-0">
-                    <div className="font-semibold">
-                      Line {iss.line}: {iss.message}
+              <>
+                {hasRuntimeError &&
+                  execution!.errors.map((err, idx) => (
+                    <div
+                      key={`rt-${idx}`}
+                      className="flex items-start gap-2 p-2.5 rounded-lg border text-xs"
+                      style={{ backgroundColor: 'var(--rose-soft)', borderColor: 'var(--border-subtle)' }}
+                    >
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--rose)' }} />
+                      <div className="min-w-0">
+                        <div className="font-semibold">
+                          {err.line > 0 ? `Line ${err.line}: ` : ''}
+                          {err.message}
+                        </div>
+                        {err.guideRef && (
+                          <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                            {err.guideRef}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                    <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                      {iss.guideRef}
-                      {iss.fixSuggestion ? ` — Fix: ${iss.fixSuggestion}` : ''}
+                  ))}
+                {lint.issues.map((iss) => (
+                  <div
+                    key={iss.id}
+                    className="flex items-start gap-2 p-2.5 rounded-lg border text-xs"
+                    style={{
+                      backgroundColor:
+                        iss.severity === 'error'
+                          ? 'var(--rose-soft)'
+                          : iss.severity === 'warning'
+                            ? 'var(--amber-soft)'
+                            : 'var(--sky-soft)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    {iss.severity === 'error' ? (
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--rose)' }} />
+                    ) : iss.severity === 'warning' ? (
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--amber)' }} />
+                    ) : (
+                      <Info className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--sky)' }} />
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-semibold">
+                        Line {iss.line}: {iss.message}
+                      </div>
+                      <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                        {iss.guideRef}
+                        {iss.fixSuggestion ? ` — Fix: ${iss.fixSuggestion}` : ''}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))
+                ))}
+              </>
             )}
           </div>
         )}

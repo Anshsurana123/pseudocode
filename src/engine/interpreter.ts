@@ -1,4 +1,5 @@
 import { callBuiltin, createSeededRandom, formatValue, formatValueForInspector } from './builtins';
+import { BUILTIN_FUNCTIONS } from './lexer';
 import { parsePseudocode } from './parser';
 import type {
   ArrayValue,
@@ -156,6 +157,9 @@ function compareValues(a: PseudoValue, b: PseudoValue, line: number): number {
     return a.value < b.value ? -1 : a.value > b.value ? 1 : 0;
   }
   if (a.kind === 'enum' && b.kind === 'enum') {
+    if (a.typeName.toLowerCase() !== b.typeName.toLowerCase()) {
+      throw new RuntimeError(line, `Cannot compare enum '${a.typeName}' with enum '${b.typeName}'.`, 'type');
+    }
     return a.ordinal - b.ordinal;
   }
   if (a.kind === 'date' && b.kind === 'date') {
@@ -224,6 +228,7 @@ function parseInputToType(raw: string, targetType: TypeSpec | null, line = 0): P
 
 class Interpreter {
   private cells = new Map<number, PseudoValue>();
+  private cellTypes = new Map<number, TypeSpec>();
   private nextCellId = 1;
   private nextObjId = 1;
 
@@ -278,13 +283,14 @@ class Interpreter {
     }
   }
 
-  private allocCell(val: PseudoValue): number {
+  private allocCell(val: PseudoValue, type?: TypeSpec): number {
     const id = this.nextCellId++;
     this.cells.set(id, val);
+    if (type) this.cellTypes.set(id, type);
     return id;
   }
 
-  private defaultValueForType(type: TypeSpec): PseudoValue {
+  private defaultValueForType(type: TypeSpec, line = 0, visited: Set<string> = new Set()): PseudoValue {
     if (type.kind === 'primitive') {
       switch (type.name) {
         case 'INTEGER':
@@ -304,15 +310,31 @@ class Interpreter {
       }
     }
     if (type.kind === 'array') {
+      let totalElements = 1;
+      for (const d of type.dimensions) {
+        if (d.lower > d.upper) {
+          throw new RuntimeError(
+            line,
+            `Invalid array bounds [${d.lower}:${d.upper}]: lower bound cannot exceed upper bound.`,
+            'runtime'
+          );
+        }
+        const span = d.upper - d.lower + 1;
+        totalElements *= span;
+        if (totalElements > 50000) {
+          throw new RuntimeError(
+            line,
+            `Array size (${totalElements}) exceeds the maximum allowed limit (50,000 elements).`,
+            'runtime'
+          );
+        }
+      }
       const data = new Map<string, PseudoValue>();
       const populate = (dimIdx: number, prefix: number[]) => {
         const d = type.dimensions[dimIdx];
-        // Safety cap for huge arrays
-        const count = Math.min(d.upper - d.lower + 1, 2000);
-        for (let i = 0; i < count; i++) {
-          const idx = d.lower + i;
+        for (let idx = d.lower; idx <= d.upper; idx++) {
           if (dimIdx === type.dimensions.length - 1) {
-            data.set(arrayKey([...prefix, idx]), this.defaultValueForType(type.elementType));
+            data.set(arrayKey([...prefix, idx]), this.defaultValueForType(type.elementType, line, visited));
           } else {
             populate(dimIdx + 1, [...prefix, idx]);
           }
@@ -326,9 +348,14 @@ class Interpreter {
     const uDef = this.userTypes.get(uKey);
     if (uDef) {
       if (uDef.kind === 'record') {
+        if (visited.has(uKey)) {
+          throw new RuntimeError(line, `Circular record TYPE definition detected involving '${uDef.name}'.`, 'type');
+        }
+        const nextVisited = new Set(visited);
+        nextVisited.add(uKey);
         const fields = new Map<string, PseudoValue>();
         for (const f of uDef.fields) {
-          fields.set(f.name, this.defaultValueForType(f.type));
+          fields.set(f.name, this.defaultValueForType(f.type, line, nextVisited));
         }
         return { kind: 'record', typeName: uDef.name, fields };
       }
@@ -454,7 +481,32 @@ class Interpreter {
     return { vars, changed };
   }
 
-  private recordStep(line: number, label: string, newOutput: string | null = null, error?: string): void {
+  private formatLValueNames(target: Expr): string[] {
+    if (target.kind === 'ident') return [target.name];
+    if (target.kind === 'index') {
+      const root = target.target.kind === 'ident' ? target.target.name : null;
+      if (root) {
+        try {
+          const idxs = target.indices.map((e) => formatValue(this.evalExpr(e))).join(',');
+          return [root, `${root}[${idxs}]`];
+        } catch {
+          return [root];
+        }
+      }
+    }
+    if (target.kind === 'member' && target.target.kind === 'ident') {
+      return [target.target.name, `${target.target.name}.${target.member}`];
+    }
+    return [];
+  }
+
+  private recordStep(
+    line: number,
+    label: string,
+    newOutput: string | null = null,
+    error?: string,
+    forcedChanged?: string[]
+  ): void {
     this.stepCount++;
     if (this.stepCount > this.maxSteps) {
       throw new RuntimeError(
@@ -464,6 +516,13 @@ class Interpreter {
       );
     }
     const { vars, changed } = this.snapshotVariables();
+    if (forcedChanged) {
+      for (const name of forcedChanged) {
+        if (!changed.some((c) => c.toLowerCase() === name.toLowerCase())) {
+          changed.push(name);
+        }
+      }
+    }
     this.steps.push({
       stepIndex: this.steps.length,
       line,
@@ -570,8 +629,8 @@ class Interpreter {
     switch (stmt.kind) {
       case 'declare': {
         for (const name of stmt.names) {
-          const val = this.defaultValueForType(stmt.type);
-          const cellId = this.allocCell(val);
+          const val = this.defaultValueForType(stmt.type, stmt.line);
+          const cellId = this.allocCell(val, stmt.type);
           this.currentScope.bindings.set(name.toLowerCase(), {
             cellId,
             displayName: name,
@@ -598,7 +657,7 @@ class Interpreter {
                     : val.kind === 'date'
                       ? { kind: 'primitive', name: 'DATE' }
                       : { kind: 'primitive', name: 'ANY' };
-        const cellId = this.allocCell(val);
+        const cellId = this.allocCell(val, type);
         this.currentScope.bindings.set(stmt.name.toLowerCase(), {
           cellId,
           displayName: stmt.name,
@@ -635,11 +694,12 @@ class Interpreter {
           elementType: elemType,
           elements,
         };
-        const cellId = this.allocCell(val);
+        const setTypeSpec: TypeSpec = { kind: 'named', name: stmt.setType };
+        const cellId = this.allocCell(val, setTypeSpec);
         this.currentScope.bindings.set(stmt.name.toLowerCase(), {
           cellId,
           displayName: stmt.name,
-          type: { kind: 'named', name: stmt.setType },
+          type: setTypeSpec,
         });
         this.recordStep(stmt.line, `DEFINE ${stmt.name}`);
         break;
@@ -657,7 +717,7 @@ class Interpreter {
       case 'assign': {
         const val = this.evalExpr(stmt.value);
         this.assignLValue(stmt.target, val, stmt.line);
-        this.recordStep(stmt.line, `ASSIGN ${formatValue(val)}`);
+        this.recordStep(stmt.line, `ASSIGN ${formatValue(val)}`, null, undefined, this.formatLValueNames(stmt.target));
         break;
       }
 
@@ -673,7 +733,7 @@ class Interpreter {
         const targetType = this.getLValueType(stmt.target);
         const val = parseInputToType(raw, targetType, stmt.line);
         this.assignLValue(stmt.target, val, stmt.line);
-        this.recordStep(stmt.line, `INPUT → ${formatValue(val)}`);
+        this.recordStep(stmt.line, `INPUT → ${formatValue(val)}`, null, undefined, this.formatLValueNames(stmt.target));
         break;
       }
 
@@ -731,13 +791,26 @@ class Interpreter {
           throw new RuntimeError(stmt.line, 'FOR loop STEP cannot be 0.', 'runtime');
         }
         let binding = this.lookupBinding(stmt.varName);
-        if (!binding) {
+        if (binding) {
+          if (binding.isConstant) {
+            throw new RuntimeError(stmt.line, `Cannot use CONSTANT '${binding.displayName}' as a FOR loop counter.`, 'guide', 'Guide §2.5');
+          }
+          if (binding.type.kind !== 'primitive' || (binding.type.name !== 'INTEGER' && binding.type.name !== 'ANY')) {
+            throw new RuntimeError(
+              stmt.line,
+              `FOR loop counter '${binding.displayName}' must be INTEGER, got ${typeSpecToString(binding.type)}.`,
+              'type',
+              'Guide §7.1, p. 20'
+            );
+          }
+        } else {
           // Auto-create in current scope so runner works even if user forgot DECLARE (linter still catches it!)
-          const cellId = this.allocCell({ kind: 'integer', value: startV });
+          const intType: TypeSpec = { kind: 'primitive', name: 'INTEGER' };
+          const cellId = this.allocCell({ kind: 'integer', value: startV }, intType);
           binding = {
             cellId,
             displayName: stmt.varName,
-            type: { kind: 'primitive', name: 'INTEGER' },
+            type: intType,
           };
           this.currentScope.bindings.set(stmt.varName.toLowerCase(), binding);
         }
@@ -746,7 +819,7 @@ class Interpreter {
         const shouldContinue = () => (stepV > 0 ? current <= endV : current >= endV);
         while (shouldContinue()) {
           this.cells.set(binding.cellId, { kind: 'integer', value: current });
-          this.recordStep(stmt.line, `FOR ${stmt.varName} = ${current}`);
+          this.recordStep(stmt.line, `FOR ${stmt.varName} = ${current}`, null, undefined, [binding.displayName]);
           this.execBlock(stmt.body);
           current += stepV;
         }
@@ -831,8 +904,8 @@ class Interpreter {
       case 'closefile': {
         const fileName = this.evalFileName(stmt.file, stmt.line);
         const f = this.files.get(fileName.toLowerCase());
-        if (!f) {
-          throw new RuntimeError(stmt.line, `Cannot CLOSEFILE "${fileName}" — file was never opened.`, 'runtime');
+        if (!f || f.mode === 'CLOSED') {
+          throw new RuntimeError(stmt.line, `Cannot CLOSEFILE "${fileName}" — file is not currently open.`, 'runtime');
         }
         f.mode = 'CLOSED';
         this.recordStep(stmt.line, `CLOSEFILE "${fileName}"`);
@@ -850,7 +923,7 @@ class Interpreter {
         }
         const lineText = f.lines[f.readPointer++];
         this.assignLValue(stmt.target, { kind: 'string', value: lineText }, stmt.line);
-        this.recordStep(stmt.line, `READFILE "${fileName}" → "${lineText}"`);
+        this.recordStep(stmt.line, `READFILE "${fileName}" → "${lineText}"`, null, undefined, this.formatLValueNames(stmt.target));
         break;
       }
 
@@ -886,19 +959,21 @@ class Interpreter {
         }
         const targetType = this.getLValueType(stmt.target);
         const rawRec = f.records[f.seekPointer];
-        const recVal = targetType ? this.defaultValueForType(targetType) : { kind: 'record' as const, typeName: 'Record', fields: new Map() };
+        const recVal = targetType ? this.defaultValueForType(targetType, stmt.line) : { kind: 'record' as const, typeName: 'Record', fields: new Map() };
         if (rawRec && recVal.kind === 'record') {
+          const recDef = this.userTypes.get(recVal.typeName.toLowerCase());
           for (const [fieldName, fieldStr] of Object.entries(rawRec)) {
             const k = this.findRecordFieldKey(recVal, fieldName) ?? fieldName;
-            const existing = recVal.fields.get(k);
-            const fType: TypeSpec | null = existing
-              ? { kind: 'primitive', name: existing.kind.toUpperCase() as any }
-              : null;
-            recVal.fields.set(k, parseInputToType(fieldStr, fType));
+            let fType: TypeSpec | null = null;
+            if (recDef && recDef.kind === 'record') {
+              const fDef = recDef.fields.find((fd) => fd.name.toLowerCase() === k.toLowerCase());
+              if (fDef) fType = fDef.type;
+            }
+            recVal.fields.set(k, parseInputToType(fieldStr, fType, stmt.line));
           }
         }
         this.assignLValue(stmt.target, recVal, stmt.line);
-        this.recordStep(stmt.line, `GETRECORD "${fileName}" @${f.seekPointer}`);
+        this.recordStep(stmt.line, `GETRECORD "${fileName}" @${f.seekPointer}`, null, undefined, this.formatLValueNames(stmt.target));
         break;
       }
 
@@ -976,7 +1051,8 @@ class Interpreter {
       if (this.currentObject) {
         const fKey = this.findObjectFieldKey(this.currentObject, target.name);
         if (fKey) {
-          this.currentObject.fields.set(fKey, cloned);
+          const fType = this.currentObject.fieldTypes?.get(fKey);
+          this.currentObject.fields.set(fKey, fType ? this.coerceForType(cloned, fType, line) : cloned);
           return;
         }
       }
@@ -997,7 +1073,7 @@ class Interpreter {
                     : cloned.kind === 'object'
                       ? { kind: 'named', name: cloned.className }
                       : { kind: 'primitive', name: 'ANY' };
-      const cellId = this.allocCell(cloned);
+      const cellId = this.allocCell(cloned, inferred);
       this.currentScope.bindings.set(target.name.toLowerCase(), {
         cellId,
         displayName: target.name,
@@ -1015,7 +1091,8 @@ class Interpreter {
       if (ptr.address === null) {
         throw new RuntimeError(line, 'Null pointer dereference.', 'runtime');
       }
-      this.cells.set(ptr.address, cloned);
+      const targetType = this.cellTypes.get(ptr.address);
+      this.cells.set(ptr.address, targetType ? this.coerceForType(cloned, targetType, line) : cloned);
       return;
     }
 
@@ -1056,7 +1133,12 @@ class Interpreter {
         if (!k) {
           throw new RuntimeError(line, `Record '${owner.typeName}' has no field '${target.member}'.`, 'runtime');
         }
-        owner.fields.set(k, cloned);
+        const recDef = this.userTypes.get(owner.typeName.toLowerCase());
+        let fieldType: TypeSpec | undefined;
+        if (recDef && recDef.kind === 'record') {
+          fieldType = recDef.fields.find((fd) => fd.name.toLowerCase() === k.toLowerCase())?.type;
+        }
+        owner.fields.set(k, fieldType ? this.coerceForType(cloned, fieldType, line) : cloned);
         return;
       }
       if (owner.kind === 'object') {
@@ -1073,13 +1155,44 @@ class Interpreter {
             'Guide §10.1, p. 28'
           );
         }
-        owner.fields.set(k, cloned);
+        const fType = owner.fieldTypes?.get(k);
+        owner.fields.set(k, fType ? this.coerceForType(cloned, fType, line) : cloned);
         return;
       }
       throw new RuntimeError(line, `Cannot access field '.${target.member}' on ${owner.kind.toUpperCase()}.`, 'type');
     }
 
     throw new RuntimeError(line, 'Invalid assignment target.', 'syntax');
+  }
+
+  private typeSpecsCompatible(a: TypeSpec, b: TypeSpec): boolean {
+    if (a.kind === 'primitive' && a.name === 'ANY') return true;
+    if (b.kind === 'primitive' && b.name === 'ANY') return true;
+    if (a.kind !== b.kind) return false;
+    if (a.kind === 'primitive' && b.kind === 'primitive') return a.name === b.name;
+    if (a.kind === 'named' && b.kind === 'named') return a.name.toLowerCase() === b.name.toLowerCase();
+    if (a.kind === 'array' && b.kind === 'array') {
+      if (a.dimensions.length !== b.dimensions.length) return false;
+      for (let i = 0; i < a.dimensions.length; i++) {
+        if (a.dimensions[i].lower !== b.dimensions[i].lower || a.dimensions[i].upper !== b.dimensions[i].upper) {
+          return false;
+        }
+      }
+      return this.typeSpecsCompatible(a.elementType, b.elementType);
+    }
+    return false;
+  }
+
+  private isSubclassOrSame(actualClassName: string, targetClassName: string): boolean {
+    const targetLower = targetClassName.toLowerCase();
+    let cur: string | null = actualClassName.toLowerCase();
+    const visited = new Set<string>();
+    while (cur && !visited.has(cur)) {
+      if (cur === targetLower) return true;
+      visited.add(cur);
+      cur = this.classes.get(cur)?.parentName?.toLowerCase() ?? null;
+    }
+    return false;
   }
 
   private coerceForType(val: PseudoValue, type: TypeSpec, line = 0): PseudoValue {
@@ -1106,6 +1219,63 @@ class Interpreter {
         case 'DATE':
           if (val.kind === 'date') return val;
           throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind.toUpperCase()} to DATE.`, 'type');
+      }
+    }
+    if (type.kind === 'array') {
+      if (val.kind !== 'array') {
+        throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind.toUpperCase()} to ${typeSpecToString(type)}.`, 'type');
+      }
+      if (val.dimensions.length !== type.dimensions.length) {
+        throw new RuntimeError(
+          line,
+          `Type mismatch: array dimensions differ (${val.dimensions.length}D vs ${type.dimensions.length}D).`,
+          'type'
+        );
+      }
+      for (let i = 0; i < type.dimensions.length; i++) {
+        if (val.dimensions[i].lower !== type.dimensions[i].lower || val.dimensions[i].upper !== type.dimensions[i].upper) {
+          throw new RuntimeError(
+            line,
+            `Type mismatch: array bounds [${val.dimensions[i].lower}:${val.dimensions[i].upper}] do not match [${type.dimensions[i].lower}:${type.dimensions[i].upper}].`,
+            'type'
+          );
+        }
+      }
+      if (!this.typeSpecsCompatible(type.elementType, val.elementType)) {
+        throw new RuntimeError(
+          line,
+          `Type mismatch: array element type ${typeSpecToString(val.elementType)} does not match ${typeSpecToString(type.elementType)}.`,
+          'type'
+        );
+      }
+      return val;
+    }
+    if (type.kind === 'named') {
+      const lower = type.name.toLowerCase();
+      const uDef = this.userTypes.get(lower);
+      if (uDef) {
+        if (uDef.kind === 'record') {
+          if (val.kind === 'record' && val.typeName.toLowerCase() === lower) return val;
+          throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind.toUpperCase()} to record type '${uDef.name}'.`, 'type');
+        }
+        if (uDef.kind === 'enum') {
+          if (val.kind === 'enum' && val.typeName.toLowerCase() === lower) return val;
+          throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind.toUpperCase()} to enum type '${uDef.name}'.`, 'type');
+        }
+        if (uDef.kind === 'set') {
+          if (val.kind === 'set' && val.typeName.toLowerCase() === lower) return val;
+          throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind.toUpperCase()} to set type '${uDef.name}'.`, 'type');
+        }
+        if (uDef.kind === 'pointer') {
+          if (val.kind === 'pointer') return val;
+          throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind.toUpperCase()} to pointer type '${uDef.name}'.`, 'type');
+        }
+      }
+      const cls = this.classes.get(lower);
+      if (cls) {
+        if (val.kind === 'null') return val;
+        if (val.kind === 'object' && this.isSubclassOrSame(val.className, cls.name)) return val;
+        throw new RuntimeError(line, `Type mismatch: cannot assign ${val.kind === 'object' ? val.className : val.kind.toUpperCase()} to class '${cls.name}'.`, 'type');
       }
     }
     return val;
@@ -1313,6 +1483,14 @@ class Interpreter {
             throw new RuntimeError(expr.line, `Operator '+' invalid for ${l.kind.toUpperCase()} and ${r.kind.toUpperCase()}.`, 'type');
           }
           case '-': {
+            if (l.kind === 'enum' && r.kind === 'integer') {
+              const def = this.userTypes.get(l.typeName.toLowerCase());
+              if (def && def.kind === 'enum') {
+                const newOrd = (l.ordinal - r.value) % def.values.length;
+                const safeOrd = newOrd < 0 ? newOrd + def.values.length : newOrd;
+                return { kind: 'enum', typeName: def.name, member: def.values[safeOrd], ordinal: safeOrd };
+              }
+            }
             if ((l.kind === 'integer' || l.kind === 'real') && (r.kind === 'integer' || r.kind === 'real')) {
               if (l.kind === 'real' || r.kind === 'real') return { kind: 'real', value: l.value - r.value };
               return { kind: 'integer', value: l.value - r.value };
@@ -1337,14 +1515,17 @@ class Interpreter {
           case 'DIV': {
             if (l.kind === 'integer' && r.kind === 'integer') {
               if (r.value === 0) throw new RuntimeError(expr.line, 'Division by zero in DIV.', 'runtime');
-              return { kind: 'integer', value: Math.trunc(l.value / r.value) };
+              const rem = ((l.value % r.value) + Math.abs(r.value)) % Math.abs(r.value);
+              const q = Math.trunc((l.value - rem) / r.value);
+              return { kind: 'integer', value: q === 0 ? 0 : q };
             }
             throw new RuntimeError(expr.line, `DIV expects INTEGER operands (got ${l.kind.toUpperCase()}, ${r.kind.toUpperCase()}).`, 'type', 'Guide §5.2, p. 15');
           }
           case 'MOD': {
             if (l.kind === 'integer' && r.kind === 'integer') {
               if (r.value === 0) throw new RuntimeError(expr.line, 'Division by zero in MOD.', 'runtime');
-              return { kind: 'integer', value: ((l.value % r.value) + Math.abs(r.value)) % Math.abs(r.value) };
+              const rem = ((l.value % r.value) + Math.abs(r.value)) % Math.abs(r.value);
+              return { kind: 'integer', value: rem === 0 ? 0 : rem };
             }
             throw new RuntimeError(expr.line, `MOD expects INTEGER operands (got ${l.kind.toUpperCase()}, ${r.kind.toUpperCase()}).`, 'type', 'Guide §5.2, p. 15');
           }
@@ -1385,22 +1566,41 @@ class Interpreter {
     }
   }
 
-  private collectClassProperties(cls: ClassRuntimeDef): { name: string; type: TypeSpec; visibility: 'PUBLIC' | 'PRIVATE' }[] {
+  private collectClassProperties(
+    cls: ClassRuntimeDef,
+    line: number,
+    visited: Set<string> = new Set()
+  ): { name: string; type: TypeSpec; visibility: 'PUBLIC' | 'PRIVATE' }[] {
+    const key = cls.name.toLowerCase();
+    if (visited.has(key)) {
+      throw new RuntimeError(line, `Circular class inheritance detected involving '${cls.name}'.`, 'type');
+    }
+    visited.add(key);
     const props: { name: string; type: TypeSpec; visibility: 'PUBLIC' | 'PRIVATE' }[] = [];
     if (cls.parentName) {
       const parent = this.classes.get(cls.parentName.toLowerCase());
-      if (parent) props.push(...this.collectClassProperties(parent));
+      if (parent) props.push(...this.collectClassProperties(parent, line, visited));
     }
     for (const p of cls.properties) props.push(p);
     return props;
   }
 
-  private findMethodInHierarchy(cls: ClassRuntimeDef, methodName: string): { owner: ClassRuntimeDef; method: ClassMethodDef } | null {
+  private findMethodInHierarchy(
+    cls: ClassRuntimeDef,
+    methodName: string,
+    line = 0,
+    visited: Set<string> = new Set()
+  ): { owner: ClassRuntimeDef; method: ClassMethodDef } | null {
+    const key = cls.name.toLowerCase();
+    if (visited.has(key)) {
+      throw new RuntimeError(line, `Circular class inheritance detected involving '${cls.name}'.`, 'type');
+    }
+    visited.add(key);
     const m = cls.methods.get(methodName.toLowerCase());
     if (m) return { owner: cls, method: m };
     if (cls.parentName) {
       const parent = this.classes.get(cls.parentName.toLowerCase());
-      if (parent) return this.findMethodInHierarchy(parent, methodName);
+      if (parent) return this.findMethodInHierarchy(parent, methodName, line, visited);
     }
     return null;
   }
@@ -1412,9 +1612,11 @@ class Interpreter {
     }
     const fields = new Map<string, PseudoValue>();
     const fieldVisibility = new Map<string, 'PUBLIC' | 'PRIVATE'>();
-    for (const p of this.collectClassProperties(cls)) {
-      fields.set(p.name, this.defaultValueForType(p.type));
+    const fieldTypes = new Map<string, TypeSpec>();
+    for (const p of this.collectClassProperties(cls, line)) {
+      fields.set(p.name, this.defaultValueForType(p.type, line));
       fieldVisibility.set(p.name, p.visibility);
+      fieldTypes.set(p.name, p.type);
     }
     const obj: ObjectValue = {
       kind: 'object',
@@ -1422,9 +1624,10 @@ class Interpreter {
       className: cls.name,
       fields,
       fieldVisibility,
+      fieldTypes,
     };
 
-    const ctor = this.findMethodInHierarchy(cls, 'NEW');
+    const ctor = this.findMethodInHierarchy(cls, 'NEW', line);
     if (ctor) {
       this.execRoutine(
         ctor.method.name,
@@ -1434,7 +1637,8 @@ class Interpreter {
         line,
         'constructor',
         obj,
-        ctor.owner
+        ctor.owner,
+        ctor.method.returnType
       );
     }
     return obj;
@@ -1456,7 +1660,7 @@ class Interpreter {
       if (!parentCls) {
         throw new RuntimeError(line, `Superclass '${this.currentClass.parentName}' not found.`, 'runtime');
       }
-      const found = this.findMethodInHierarchy(parentCls, callee.member);
+      const found = this.findMethodInHierarchy(parentCls, callee.member, line);
       if (!found) {
         throw new RuntimeError(line, `Superclass '${parentCls.name}' has no method '${callee.member}'.`, 'runtime');
       }
@@ -1468,7 +1672,8 @@ class Interpreter {
         line,
         found.method.kind === 'function' ? 'function' : 'method',
         this.currentObject,
-        found.owner
+        found.owner,
+        found.method.returnType
       );
     }
 
@@ -1480,7 +1685,7 @@ class Interpreter {
       }
       const cls = this.classes.get(ownerVal.className.toLowerCase());
       if (!cls) throw new RuntimeError(line, `Class '${ownerVal.className}' not found.`, 'runtime');
-      const found = this.findMethodInHierarchy(cls, callee.member);
+      const found = this.findMethodInHierarchy(cls, callee.member, line);
       if (!found) {
         throw new RuntimeError(line, `Class '${cls.name}' has no method '${callee.member}'.`, 'runtime');
       }
@@ -1500,29 +1705,69 @@ class Interpreter {
         line,
         found.method.kind === 'function' ? 'function' : 'method',
         ownerVal,
-        found.owner
+        found.owner,
+        found.method.returnType
       );
     }
 
-    // Standalone built-in or user routine
+    // Standalone built-in, intra-class method, or user routine
     if (callee.kind === 'ident') {
       const upper = callee.name.toUpperCase();
-      // Built-in check
-      const evaluatedArgs = args.map((a) => this.evalExpr(a));
-      try {
-        const builtinRes = callBuiltin(upper, evaluatedArgs, {
-          random: this.random,
-          eof: (fileName) => {
-            const f = this.files.get(fileName.toLowerCase());
-            if (!f) {
-              throw new Error(`File "${fileName}" is not open for EOF check.`);
-            }
-            return f.readPointer >= f.lines.length;
-          },
-        });
-        if (builtinRes !== null) return builtinRes;
-      } catch (e) {
-        throw new RuntimeError(line, e instanceof Error ? e.message : String(e), 'type');
+      // Built-in check: only evaluate arguments once, and only when callee is a built-in
+      if (BUILTIN_FUNCTIONS.has(upper)) {
+        const evaluatedArgs = args.map((a) => this.evalExpr(a));
+        try {
+          const builtinRes = callBuiltin(upper, evaluatedArgs, {
+            random: this.random,
+            eof: (fileName) => {
+              const f = this.files.get(fileName.toLowerCase());
+              if (!f || f.mode === 'CLOSED') {
+                throw new Error(`File "${fileName}" is not open for EOF check.`);
+              }
+              if (f.mode !== 'READ') {
+                throw new Error(`EOF("${fileName}") requires the file to be opened FOR READ (currently ${f.mode}).`);
+              }
+              return f.readPointer >= f.lines.length;
+            },
+          });
+          if (builtinRes !== null) return builtinRes;
+        } catch (e) {
+          throw new RuntimeError(line, e instanceof Error ? e.message : String(e), 'type');
+        }
+      }
+
+      // Unqualified intra-class method call inside a class method
+      if (this.currentObject && this.currentClass) {
+        const foundMethod = this.findMethodInHierarchy(this.currentClass, callee.name, line);
+        if (foundMethod) {
+          if (foundMethod.method.kind === 'function' && hasCallKeyword) {
+            throw new RuntimeError(
+              line,
+              `Do NOT use CALL with FUNCTION '${foundMethod.method.name}' — call functions inside an expression instead (Guide §8.2, p. 23).`,
+              'guide',
+              'Guide §8.2, p. 23'
+            );
+          }
+          if (foundMethod.method.kind === 'procedure' && !isStatement) {
+            throw new RuntimeError(
+              line,
+              `PROCEDURE '${foundMethod.method.name}' does not return a value; invoke it with CALL ${foundMethod.method.name}(...).`,
+              'guide',
+              'Guide §8.1, p. 22'
+            );
+          }
+          return this.execRoutine(
+            `${this.currentObject.className}.${foundMethod.method.name}`,
+            foundMethod.method.params,
+            foundMethod.method.body,
+            args,
+            line,
+            foundMethod.method.kind === 'function' ? 'function' : 'method',
+            this.currentObject,
+            foundMethod.owner,
+            foundMethod.method.returnType
+          );
+        }
       }
 
       // User procedure / function
@@ -1547,7 +1792,7 @@ class Interpreter {
         );
       }
 
-      // Note: pass raw args for BYREF support
+      // Note: pass raw args for BYREF support (evaluated once inside execRoutine)
       return this.execRoutine(
         routine.name,
         routine.params,
@@ -1556,7 +1801,8 @@ class Interpreter {
         line,
         routine.kind,
         null,
-        null
+        null,
+        routine.returnType
       );
     }
 
@@ -1571,7 +1817,8 @@ class Interpreter {
     line: number,
     kind: CallFrameSnapshot['kind'],
     thisObj: ObjectValue | null,
-    activeClass: ClassRuntimeDef | null
+    activeClass: ClassRuntimeDef | null,
+    returnType?: TypeSpec
   ): PseudoValue {
     if (this.callStack.length >= this.maxCallDepth) {
       throw new RuntimeError(line, `Stack overflow: maximum recursion depth (${this.maxCallDepth}) exceeded.`, 'runtime');
@@ -1585,26 +1832,122 @@ class Interpreter {
     }
 
     const newScope: Scope = { name, bindings: new Map(), parent: this.globalScope };
+    const byRefWritebacks: Array<() => void> = [];
 
     for (let i = 0; i < params.length; i++) {
       const p = params[i];
       const argExpr = args[i];
       if (p.passBy === 'BYREF') {
-        const refCell = this.resolveAddress(argExpr);
-        if (refCell !== null) {
-          newScope.bindings.set(p.name.toLowerCase(), {
-            cellId: refCell,
-            displayName: p.name,
-            type: p.type,
-          });
+        if (argExpr.kind === 'ident') {
+          const binding = this.lookupBinding(argExpr.name);
+          if (binding) {
+            if (binding.isConstant) {
+              throw new RuntimeError(
+                line,
+                `Cannot pass CONSTANT '${binding.displayName}' BYREF to parameter '${p.name}'.`,
+                'guide',
+                'Guide §2.5 & §8.3'
+              );
+            }
+            if (
+              binding.type.kind === 'primitive' &&
+              p.type.kind === 'primitive' &&
+              binding.type.name !== 'ANY' &&
+              p.type.name !== 'ANY' &&
+              binding.type.name !== p.type.name
+            ) {
+              throw new RuntimeError(
+                line,
+                `Type mismatch for BYREF parameter '${p.name}': expected ${p.type.name}, got ${binding.type.name}.`,
+                'type'
+              );
+            }
+            newScope.bindings.set(p.name.toLowerCase(), {
+              cellId: binding.cellId,
+              displayName: p.name,
+              type: p.type,
+            });
+            continue;
+          }
+          if (this.currentObject) {
+            const obj = this.currentObject;
+            const fk = this.findObjectFieldKey(obj, argExpr.name);
+            if (fk) {
+              const curVal = deepCloneValue(obj.fields.get(fk) ?? { kind: 'null' });
+              const fType = obj.fieldTypes?.get(fk);
+              const cellId = this.allocCell(this.coerceForType(curVal, p.type, line), p.type);
+              newScope.bindings.set(p.name.toLowerCase(), { cellId, displayName: p.name, type: p.type });
+              byRefWritebacks.push(() => {
+                const updated = deepCloneValue(this.cells.get(cellId) ?? { kind: 'null' });
+                obj.fields.set(fk, fType ? this.coerceForType(updated, fType, line) : updated);
+              });
+              continue;
+            }
+          }
+          throw new RuntimeError(
+            line,
+            `BYREF parameter '${p.name}' requires a declared variable argument.`,
+            'runtime',
+            'Guide §8.3, p. 24'
+          );
         } else if (argExpr.kind === 'index') {
-          // Support passing array element by reference safely via copy-in copy-out? Fallback to cell
-          const val = this.evalExpr(argExpr);
-          newScope.bindings.set(p.name.toLowerCase(), {
-            cellId: this.allocCell(val),
-            displayName: p.name,
-            type: p.type,
+          const arr = this.evalExpr(argExpr.target);
+          if (arr.kind !== 'array') {
+            throw new RuntimeError(line, `Cannot index non-array of type ${arr.kind.toUpperCase()}.`, 'type');
+          }
+          if (argExpr.indices.length !== arr.dimensions.length) {
+            throw new RuntimeError(line, `Array expects ${arr.dimensions.length} index(es), got ${argExpr.indices.length}.`, 'runtime');
+          }
+          const idxs = argExpr.indices.map((e, idxPos) => {
+            const n = this.evalInt(e, line);
+            const dim = arr.dimensions[idxPos];
+            if (n < dim.lower || n > dim.upper) {
+              throw new RuntimeError(line, `Array index ${n} out of bounds [${dim.lower}:${dim.upper}].`, 'runtime');
+            }
+            return n;
           });
+          const key = arrayKey(idxs);
+          const curVal = deepCloneValue(arr.data.get(key) ?? { kind: 'null' });
+          const cellId = this.allocCell(this.coerceForType(curVal, p.type, line), p.type);
+          newScope.bindings.set(p.name.toLowerCase(), { cellId, displayName: p.name, type: p.type });
+          byRefWritebacks.push(() => {
+            const updated = deepCloneValue(this.cells.get(cellId) ?? { kind: 'null' });
+            arr.data.set(key, this.coerceForType(updated, arr.elementType, line));
+          });
+        } else if (argExpr.kind === 'member') {
+          const owner = this.evalExpr(argExpr.target);
+          if (owner.kind === 'record') {
+            const k = this.findRecordFieldKey(owner, argExpr.member);
+            if (!k) throw new RuntimeError(line, `Record '${owner.typeName}' has no field '${argExpr.member}'.`, 'runtime');
+            const recDef = this.userTypes.get(owner.typeName.toLowerCase());
+            const fieldType = recDef && recDef.kind === 'record'
+              ? recDef.fields.find((fd) => fd.name.toLowerCase() === k.toLowerCase())?.type
+              : undefined;
+            const curVal = deepCloneValue(owner.fields.get(k) ?? { kind: 'null' });
+            const cellId = this.allocCell(this.coerceForType(curVal, p.type, line), p.type);
+            newScope.bindings.set(p.name.toLowerCase(), { cellId, displayName: p.name, type: p.type });
+            byRefWritebacks.push(() => {
+              const updated = deepCloneValue(this.cells.get(cellId) ?? { kind: 'null' });
+              owner.fields.set(k, fieldType ? this.coerceForType(updated, fieldType, line) : updated);
+            });
+          } else if (owner.kind === 'object') {
+            const k = this.findObjectFieldKey(owner, argExpr.member);
+            if (!k) throw new RuntimeError(line, `Object of class '${owner.className}' has no property '${argExpr.member}'.`, 'runtime');
+            const vis = owner.fieldVisibility.get(k) ?? 'PUBLIC';
+            if (vis === 'PRIVATE' && this.currentObject?.id !== owner.id) {
+              throw new RuntimeError(line, `Cannot pass PRIVATE property '${k}' of class '${owner.className}' BYREF.`, 'guide', 'Guide §10.1, p. 28');
+            }
+            const fType = owner.fieldTypes?.get(k);
+            const curVal = deepCloneValue(owner.fields.get(k) ?? { kind: 'null' });
+            const cellId = this.allocCell(this.coerceForType(curVal, p.type, line), p.type);
+            newScope.bindings.set(p.name.toLowerCase(), { cellId, displayName: p.name, type: p.type });
+            byRefWritebacks.push(() => {
+              const updated = deepCloneValue(this.cells.get(cellId) ?? { kind: 'null' });
+              owner.fields.set(k, fType ? this.coerceForType(updated, fType, line) : updated);
+            });
+          } else {
+            throw new RuntimeError(line, `Cannot pass field '.${argExpr.member}' of ${owner.kind.toUpperCase()} BYREF.`, 'type');
+          }
         } else {
           throw new RuntimeError(
             line,
@@ -1615,8 +1958,9 @@ class Interpreter {
         }
       } else {
         const val = deepCloneValue(this.evalExpr(argExpr));
+        const coerced = this.coerceForType(val, p.type, line);
         newScope.bindings.set(p.name.toLowerCase(), {
-          cellId: this.allocCell(this.coerceForType(val, p.type)),
+          cellId: this.allocCell(coerced, p.type),
           displayName: p.name,
           type: p.type,
         });
@@ -1634,10 +1978,12 @@ class Interpreter {
     this.recordStep(line, `ENTER ${name}`);
 
     let returnVal: PseudoValue = { kind: 'null' };
+    let didReturn = false;
     try {
       this.execBlock(body);
     } catch (sig) {
       if (sig instanceof ReturnSignal) {
+        didReturn = true;
         returnVal = sig.value ?? { kind: 'null' };
       } else {
         this.callStack.pop();
@@ -1646,8 +1992,6 @@ class Interpreter {
         this.currentClass = prevClass;
         throw sig;
       }
-    } finally {
-      // handled cleanly below if normal exit
     }
 
     this.callStack.pop();
@@ -1655,13 +1999,22 @@ class Interpreter {
     this.currentObject = prevObj;
     this.currentClass = prevClass;
 
-    if (kind === 'function' && returnVal.kind === 'null') {
-      throw new RuntimeError(
-        line,
-        `FUNCTION '${name}' ended without executing a RETURN statement.`,
-        'guide',
-        'Guide §8.2, p. 23'
-      );
+    for (const wb of byRefWritebacks) {
+      wb();
+    }
+
+    if (kind === 'function') {
+      if (!didReturn) {
+        throw new RuntimeError(
+          line,
+          `FUNCTION '${name}' ended without executing a RETURN statement.`,
+          'guide',
+          'Guide §8.2, p. 23'
+        );
+      }
+      if (returnType) {
+        returnVal = this.coerceForType(returnVal, returnType, line);
+      }
     }
 
     return returnVal;

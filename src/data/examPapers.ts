@@ -65,12 +65,12 @@ ENDWHILE
 OUTPUT Sum`,
         watchColumns: ['Num', 'Digit', 'Sum', 'OUTPUT'],
         blankCells: [
-          { row: 1, col: 'Digit' },
-          { row: 3, col: 'Num' },
-          { row: 4, col: 'Digit' },
-          { row: 5, col: 'Sum' },
-          { row: 8, col: 'Sum' },
-          { row: 10, col: 'OUTPUT' },
+          { row: 2, col: 'Digit' },
+          { row: 4, col: 'Num' },
+          { row: 5, col: 'Digit' },
+          { row: 6, col: 'Sum' },
+          { row: 9, col: 'Sum' },
+          { row: 11, col: 'OUTPUT' },
         ],
         markScheme: [
           { code: 'M1+A1', description: 'All 6 missing trace cells accurately completed', check: 'trace_pass', points: 6 },

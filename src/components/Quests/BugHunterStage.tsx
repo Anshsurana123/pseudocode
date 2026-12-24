@@ -3,6 +3,7 @@ import { Bug, CheckCircle2, ChevronLeft, Lightbulb, RotateCcw } from 'lucide-rea
 import { executePseudocode, gradeSolution, lintPseudocode } from '../../engine';
 import type { BugHuntQuest } from '../../data/types';
 import { useGameStore } from '../../state/useGameStore';
+import { InlineText } from '../Common/InlineText';
 import { VictoryModal } from '../Common/VictoryModal';
 import { ExecutionPanel } from '../Editor/ExecutionPanel';
 import { PseudoEditor } from '../Editor/PseudoEditor';
@@ -81,7 +82,9 @@ export const BugHunterStage: React.FC<BugHunterStageProps> = ({ quest, onBack, o
           <Bug className="w-3.5 h-3.5" /> Bug Hunter Challenge
         </div>
         <h1 className="font-display font-bold text-2xl mt-0.5">{quest.title}</h1>
-        <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>{quest.prompt}</p>
+        <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>
+          <InlineText text={quest.prompt} />
+        </p>
         <div className="mt-2 text-xs font-mono-code" style={{ color: 'var(--amber)' }}>
           Examiner flagged {quest.buggyLines.length} suspicious line(s) — fix them directly in the editor!
         </div>
@@ -117,6 +120,9 @@ export const BugHunterStage: React.FC<BugHunterStageProps> = ({ quest, onBack, o
             <button
               onClick={() => {
                 setCode(quest.buggyCode);
+                setInputText((quest.inputs ?? []).join('\n'));
+                setExecution(null);
+                setStepIdx(0);
                 setStatusMsg(null);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer"
@@ -129,7 +135,7 @@ export const BugHunterStage: React.FC<BugHunterStageProps> = ({ quest, onBack, o
             <div className="p-3 rounded-xl border text-xs space-y-1" style={{ backgroundColor: 'var(--amber-soft)', borderColor: 'var(--amber)' }}>
               {quest.hints.slice(0, hintsShown).map((h, i) => (
                 <div key={i}>
-                  <strong>Hint {i + 1}:</strong> {h}
+                  <strong>Hint {i + 1}:</strong> <InlineText text={h} />
                 </div>
               ))}
             </div>
@@ -142,7 +148,7 @@ export const BugHunterStage: React.FC<BugHunterStageProps> = ({ quest, onBack, o
                 borderColor: statusMsg.ok ? 'var(--emerald)' : 'var(--rose)',
               }}
             >
-              {statusMsg.msg}
+              <InlineText text={statusMsg.msg} />
             </div>
           )}
         </div>

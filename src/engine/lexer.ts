@@ -300,13 +300,17 @@ export function tokenize(source: string): LexResult {
       // Date literal dd/mm/yyyy or number literal (INT / REAL)
       if (isDigit(ch)) {
         const startCol = i + 1;
-        // Lookahead for dd/mm/yyyy date literal
-        const dateMatch = text.slice(i).match(/^(\d{2}\/\d{2}\/\d{4})(?![\w])/);
+        // Lookahead for dd/mm/yyyy date literal (only valid calendar day/month ranges)
+        const dateMatch = text.slice(i).match(/^(\d{2})\/(\d{2})\/(\d{4})(?![\w])/);
         if (dateMatch) {
-          const rawDate = dateMatch[1];
-          tokens.push({ type: 'DATE', value: rawDate, raw: rawDate, line: lineNum, col: startCol });
-          i += rawDate.length;
-          continue;
+          const dd = parseInt(dateMatch[1], 10);
+          const mm = parseInt(dateMatch[2], 10);
+          if (dd >= 1 && dd <= 31 && mm >= 1 && mm <= 12) {
+            const rawDate = dateMatch[0];
+            tokens.push({ type: 'DATE', value: rawDate, raw: rawDate, line: lineNum, col: startCol });
+            i += rawDate.length;
+            continue;
+          }
         }
 
         let num = '';

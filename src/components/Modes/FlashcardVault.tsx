@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Layers, RotateCw } from 'lucide-react';
 import { FLASHCARDS } from '../../data/flashcards';
 import type { FlashcardCategory } from '../../data/types';
-import { useGameStore } from '../../state/useGameStore';
+import { todayStr, useGameStore } from '../../state/useGameStore';
 import { InlineText } from '../Common/InlineText';
 
 type FilterTab = 'Due Now' | 'All' | FlashcardCategory;
@@ -18,40 +18,68 @@ const FILTER_TABS: FilterTab[] = [
   'Files & OOP',
 ];
 
+function previewIntervalLabel(
+  progress: { interval: number; easeFactor: number; repetitions: number } | undefined,
+  rating: 1 | 2 | 3 | 4
+): string {
+  const interval = progress?.interval ?? 0;
+  const easeFactor = progress?.easeFactor ?? 2.5;
+  const repetitions = progress?.repetitions ?? 0;
+  if (rating === 1) return 'Today';
+  if (rating === 2) {
+    const d = interval === 0 ? 1 : Math.max(1, Math.round(interval * 1.2));
+    return `${d}d`;
+  }
+  if (rating === 3) {
+    const d = repetitions === 0 ? 1 : repetitions === 1 ? 3 : Math.round(interval * easeFactor);
+    return `${d}d`;
+  }
+  const d = interval === 0 ? 4 : Math.round(interval * easeFactor * 1.3);
+  return `${d}d`;
+}
+
 export const FlashcardVault: React.FC = () => {
   const { state, reviewFlashcard, playSound } = useGameStore();
   const [filter, setFilter] = useState<FilterTab>('Due Now');
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayStr();
+
+  const dueCards = useMemo(
+    () =>
+      FLASHCARDS.filter((c) => {
+        const p = state.flashcardProgress[c.id];
+        return !p || p.nextReviewDate <= today;
+      }),
+    [state.flashcardProgress, today]
+  );
 
   const deck = useMemo(() => {
     if (filter === 'Due Now') {
-      const due = FLASHCARDS.filter((c) => {
-        const p = state.flashcardProgress[c.id];
-        return !p || p.nextReviewDate <= today;
-      });
-      return due.length > 0 ? due : FLASHCARDS;
+      return dueCards.length > 0 ? dueCards : FLASHCARDS;
     }
     if (filter === 'All') return FLASHCARDS;
     return FLASHCARDS.filter((c) => c.category === filter);
-  }, [filter, state.flashcardProgress, today]);
+  }, [filter, dueCards]);
 
   const card = deck[index % Math.max(1, deck.length)];
   const masteredCount = FLASHCARDS.filter((c) => (state.flashcardProgress[c.id]?.interval ?? 0) >= 3).length;
 
-  const handleRate = (rating: 1 | 2 | 3 | 4) => {
-    if (!card) return;
-    reviewFlashcard(card.id, rating);
-    playSound(rating >= 3 ? 'pass' : 'click');
-    setFlipped(false);
-    if (filter === 'Due Now' && rating >= 2) {
-      setIndex((i) => (deck.length > 1 ? i % (deck.length - 1) : 0));
-    } else {
-      setIndex((i) => (i + 1) % deck.length);
-    }
-  };
+  const handleRate = useCallback(
+    (rating: 1 | 2 | 3 | 4) => {
+      if (!card) return;
+      reviewFlashcard(card.id, rating);
+      playSound(rating >= 3 ? 'pass' : 'click');
+      setFlipped(false);
+      if (filter === 'Due Now' && dueCards.length > 1 && rating >= 2) {
+        setIndex((i) => i % (dueCards.length - 1));
+      } else {
+        setIndex((i) => (i + 1) % deck.length);
+      }
+    },
+    [card, reviewFlashcard, playSound, filter, dueCards.length, deck.length]
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -65,7 +93,7 @@ export const FlashcardVault: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [flipped, handleRate]);
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
@@ -126,13 +154,13 @@ export const FlashcardVault: React.FC = () => {
             }}
           >
             <div
-              className={`relative w-full min-h-[260px] transition-transform duration-500 preserve-3d ${
+              className={`grid relative w-full min-h-[260px] transition-transform duration-500 preserve-3d ${
                 flipped ? 'rotate-y-180' : ''
               }`}
             >
               {/* Front */}
               <div
-                className="absolute inset-0 backface-hidden rounded-2xl border p-8 flex flex-col items-center justify-center text-center space-y-3"
+                className="col-start-1 row-start-1 backface-hidden rounded-2xl border p-8 flex flex-col items-center justify-center text-center space-y-3"
                 style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-card)' }}
               >
                 <span className="text-[10.5px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full" style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}>
@@ -148,7 +176,7 @@ export const FlashcardVault: React.FC = () => {
 
               {/* Back */}
               <div
-                className="absolute inset-0 backface-hidden rotate-y-180 rounded-2xl border p-8 flex flex-col items-center justify-center text-center space-y-3"
+                className="col-start-1 row-start-1 backface-hidden rotate-y-180 rounded-2xl border p-8 flex flex-col items-center justify-center text-center space-y-3"
                 style={{ backgroundColor: 'var(--bg-surface-2)', borderColor: 'var(--accent)', boxShadow: 'var(--shadow-card)' }}
               >
                 <span className="text-[10.5px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full" style={{ backgroundColor: 'var(--emerald-soft)', color: 'var(--emerald)' }}>
@@ -172,10 +200,10 @@ export const FlashcardVault: React.FC = () => {
           {/* Rating Controls */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {[
-              { rating: 1 as const, label: 'Again', sub: 'Today', color: 'var(--rose)', bg: 'var(--rose-soft)' },
-              { rating: 2 as const, label: 'Hard', sub: '1d', color: 'var(--amber)', bg: 'var(--amber-soft)' },
-              { rating: 3 as const, label: 'Good', sub: '3d+', color: 'var(--sky)', bg: 'var(--sky-soft)' },
-              { rating: 4 as const, label: 'Easy', sub: '4d+', color: 'var(--emerald)', bg: 'var(--emerald-soft)' },
+              { rating: 1 as const, label: 'Again', sub: previewIntervalLabel(state.flashcardProgress[card.id], 1), color: 'var(--rose)', bg: 'var(--rose-soft)' },
+              { rating: 2 as const, label: 'Hard', sub: previewIntervalLabel(state.flashcardProgress[card.id], 2), color: 'var(--amber)', bg: 'var(--amber-soft)' },
+              { rating: 3 as const, label: 'Good', sub: previewIntervalLabel(state.flashcardProgress[card.id], 3), color: 'var(--sky)', bg: 'var(--sky-soft)' },
+              { rating: 4 as const, label: 'Easy', sub: previewIntervalLabel(state.flashcardProgress[card.id], 4), color: 'var(--emerald)', bg: 'var(--emerald-soft)' },
             ].map((btn) => (
               <button
                 key={btn.rating}

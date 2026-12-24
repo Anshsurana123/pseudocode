@@ -1,8 +1,8 @@
 import React from 'react';
 
-// Renders prose containing inline `code` backtick spans as crisp styled <code> elements
+// Renders prose containing inline `code` backtick spans and **bold** spans cleanly
 export const InlineText: React.FC<{ text: string; className?: string }> = ({ text, className = '' }) => {
-  const parts = text.split(/(`[^`]+`)/g);
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
   return (
     <span className={className}>
       {parts.map((part, idx) => {
@@ -18,6 +18,13 @@ export const InlineText: React.FC<{ text: string; className?: string }> = ({ tex
             >
               {part.slice(1, -1)}
             </code>
+          );
+        }
+        if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+          return (
+            <strong key={idx} className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {part.slice(2, -2)}
+            </strong>
           );
         }
         return <React.Fragment key={idx}>{part}</React.Fragment>;

@@ -152,6 +152,49 @@ export const DataVisualizer: React.FC<DataVisualizerProps> = ({ variables, callS
                     <div className="text-xs font-mono-code font-semibold truncate max-w-[90px]">{e.val || '""'}</div>
                   </div>
                 ))}
+                {d.upper - d.lower + 1 > 25 && (
+                  <div
+                    className="px-2 py-1 rounded-md border text-center flex items-center text-[10.5px] font-mono-code"
+                    style={{ backgroundColor: 'var(--bg-surface-2)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                  >
+                    +{d.upper - d.lower + 1 - 25} more
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        // 3D+ Array flat preview
+        if (dims.length > 2) {
+          const entries = Object.entries(vals);
+          const shown = entries.slice(0, 30);
+          return (
+            <div key={`${arr.scope}-${arr.name}`}>
+              <div className="text-[11px] font-bold uppercase tracking-wider font-mono-code mb-1.5" style={{ color: 'var(--accent-text)' }}>
+                {arr.name} <span style={{ color: 'var(--text-muted)' }}>({arr.type})</span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {shown.map(([k, v]) => (
+                  <div
+                    key={k}
+                    className="px-2 py-1 rounded-md border text-center min-w-[52px]"
+                    style={{ backgroundColor: 'var(--bg-surface-2)', borderColor: 'var(--border-subtle)' }}
+                  >
+                    <div className="text-[9.5px] font-mono-code" style={{ color: 'var(--text-muted)' }}>
+                      [{k}]
+                    </div>
+                    <div className="text-xs font-mono-code font-semibold truncate max-w-[90px]">{v || '""'}</div>
+                  </div>
+                ))}
+                {entries.length > 30 && (
+                  <div
+                    className="px-2 py-1 rounded-md border flex items-center text-[10.5px] font-mono-code"
+                    style={{ backgroundColor: 'var(--bg-surface-2)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                  >
+                    +{entries.length - 30} more
+                  </div>
+                )}
               </div>
             </div>
           );
@@ -164,6 +207,8 @@ export const DataVisualizer: React.FC<DataVisualizerProps> = ({ variables, callS
         const colIdxs: number[] = [];
         for (let r = rDim.lower; r <= Math.min(rDim.upper, rDim.lower + 8); r++) rowIdxs.push(r);
         for (let c = cDim.lower; c <= Math.min(cDim.upper, cDim.lower + 8); c++) colIdxs.push(c);
+        const truncRows = rDim.upper - rDim.lower + 1 > 9;
+        const truncCols = cDim.upper - cDim.lower + 1 > 9;
 
         return (
           <div key={`${arr.scope}-${arr.name}`}>
@@ -180,6 +225,11 @@ export const DataVisualizer: React.FC<DataVisualizerProps> = ({ variables, callS
                         {c}
                       </th>
                     ))}
+                    {truncCols && (
+                      <th className="px-2 py-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        …
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -197,8 +247,25 @@ export const DataVisualizer: React.FC<DataVisualizerProps> = ({ variables, callS
                           {vals[`${r},${c}`] || '·'}
                         </td>
                       ))}
+                      {truncCols && (
+                        <td className="px-2 py-1 text-center text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                          …
+                        </td>
+                      )}
                     </tr>
                   ))}
+                  {truncRows && (
+                    <tr>
+                      <th className="px-2 py-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>…</th>
+                      <td
+                        colSpan={colIdxs.length + (truncCols ? 1 : 0)}
+                        className="px-2 py-1 text-[10px] text-center"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        Showing first {rowIdxs.length}×{colIdxs.length} of {rDim.upper - rDim.lower + 1}×{cDim.upper - cDim.lower + 1}
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>

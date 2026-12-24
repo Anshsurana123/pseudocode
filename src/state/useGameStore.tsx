@@ -51,14 +51,21 @@ export interface GameState {
 
 const STORAGE_KEY = 'pseudoquest-9618-save-v1';
 
-function todayStr(): string {
-  return new Date().toISOString().slice(0, 10);
+export function formatLocalDate(d: Date): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function todayStr(): string {
+  return formatLocalDate(new Date());
 }
 
 function yesterdayStr(): string {
   const d = new Date();
   d.setDate(d.getDate() - 1);
-  return d.toISOString().slice(0, 10);
+  return formatLocalDate(d);
 }
 
 const DEFAULT_STATE: GameState = {
@@ -84,7 +91,42 @@ function loadState(): GameState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_STATE;
     const parsed = JSON.parse(raw) as Partial<GameState>;
-    const merged: GameState = { ...DEFAULT_STATE, ...parsed };
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_STATE;
+    const merged: GameState = {
+      ...DEFAULT_STATE,
+      ...parsed,
+      questProgress:
+        parsed.questProgress && typeof parsed.questProgress === 'object' && !Array.isArray(parsed.questProgress)
+          ? parsed.questProgress
+          : {},
+      flashcardProgress:
+        parsed.flashcardProgress && typeof parsed.flashcardProgress === 'object' && !Array.isArray(parsed.flashcardProgress)
+          ? parsed.flashcardProgress
+          : {},
+      achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
+      xp: typeof parsed.xp === 'number' && Number.isFinite(parsed.xp) ? parsed.xp : 0,
+      streak: typeof parsed.streak === 'number' && Number.isFinite(parsed.streak) ? parsed.streak : 1,
+      totalFlashcardReviews:
+        typeof parsed.totalFlashcardReviews === 'number' && Number.isFinite(parsed.totalFlashcardReviews)
+          ? parsed.totalFlashcardReviews
+          : 0,
+      blitzHighScore:
+        typeof parsed.blitzHighScore === 'number' && Number.isFinite(parsed.blitzHighScore)
+          ? parsed.blitzHighScore
+          : 0,
+      blitzBestCombo:
+        typeof parsed.blitzBestCombo === 'number' && Number.isFinite(parsed.blitzBestCombo)
+          ? parsed.blitzBestCombo
+          : 0,
+      examsCompleted:
+        typeof parsed.examsCompleted === 'number' && Number.isFinite(parsed.examsCompleted)
+          ? parsed.examsCompleted
+          : 0,
+      sandboxRuns:
+        typeof parsed.sandboxRuns === 'number' && Number.isFinite(parsed.sandboxRuns)
+          ? parsed.sandboxRuns
+          : 0,
+    };
     // Update daily streak
     const today = todayStr();
     if (merged.lastActiveDate !== today) {
@@ -188,7 +230,7 @@ function checkAndUnlockAchievements(next: GameState): { updated: GameState; newl
   if (next.questProgress['r12-q4-boss']?.completed) unlock('boss-slayer');
 
   if (next.blitzHighScore >= 10) unlock('blitz-10');
-  if (next.blitzBestCombo >= 5) unlock('blitz-combo-5');
+  if (next.blitzBestCombo >= 8) unlock('blitz-combo-5');
   if (next.totalFlashcardReviews >= 10) unlock('flashcard-10');
   if (next.examsCompleted >= 1) unlock('exam-taker');
   if (next.sandboxRuns >= 1) unlock('sandbox-explorer');
@@ -398,7 +440,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const nextDate = new Date();
     nextDate.setDate(nextDate.getDate() + interval);
-    const nextReviewDate = nextDate.toISOString().slice(0, 10);
+    const nextReviewDate = formatLocalDate(nextDate);
 
     const next: GameState = {
       ...prev,

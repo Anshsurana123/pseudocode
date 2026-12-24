@@ -71,6 +71,8 @@ export function asInteger(val: PseudoValue, fnName: string): number {
   throw new Error(`${fnName} expects an INTEGER argument, got ${val.kind.toUpperCase()}.`);
 }
 
+const STRICT_NUM_RE = /^[+-]?(\d+(\.\d+)?|\.\d+)([eE][+-]?\d+)?$/;
+
 export function callBuiltin(
   upperName: string,
   args: PseudoValue[],
@@ -153,7 +155,7 @@ export function callBuiltin(
     case 'STR_TO_NUM': {
       expectCount(1);
       const s = asString(args[0], 'STR_TO_NUM').trim();
-      if (s === '' || Number.isNaN(Number(s))) {
+      if (!STRICT_NUM_RE.test(s)) {
         throw new Error(`STR_TO_NUM cannot convert "${s}" to a number.`);
       }
       if (s.includes('.') || s.toLowerCase().includes('e')) {
@@ -164,7 +166,7 @@ export function callBuiltin(
     case 'IS_NUM': {
       expectCount(1);
       const s = asString(args[0], 'IS_NUM').trim();
-      return { kind: 'boolean', value: s !== '' && !Number.isNaN(Number(s)) };
+      return { kind: 'boolean', value: STRICT_NUM_RE.test(s) };
     }
     case 'ASC': {
       expectCount(1);
@@ -195,14 +197,17 @@ export function callBuiltin(
       const a = asInteger(args[0], 'DIV');
       const b = asInteger(args[1], 'DIV');
       if (b === 0) throw new Error('Division by zero in DIV.');
-      return { kind: 'integer', value: Math.trunc(a / b) };
+      const r = ((a % b) + Math.abs(b)) % Math.abs(b);
+      const q = Math.trunc((a - r) / b);
+      return { kind: 'integer', value: q === 0 ? 0 : q };
     }
     case 'MOD': {
       expectCount(2);
       const a = asInteger(args[0], 'MOD');
       const b = asInteger(args[1], 'MOD');
       if (b === 0) throw new Error('Division by zero in MOD.');
-      return { kind: 'integer', value: ((a % b) + Math.abs(b)) % Math.abs(b) };
+      const r = ((a % b) + Math.abs(b)) % Math.abs(b);
+      return { kind: 'integer', value: r === 0 ? 0 : r };
     }
 
     // --- Official Paper 2 Insert Date Functions ---
@@ -224,7 +229,8 @@ export function callBuiltin(
     case 'DAYINDEX': {
       expectCount(1);
       if (args[0].kind !== 'date') throw new Error('DAYINDEX expects a DATE argument.');
-      const d = new Date(args[0].value.year, args[0].value.month - 1, args[0].value.day);
+      const d = new Date(0);
+      d.setFullYear(args[0].value.year, args[0].value.month - 1, args[0].value.day);
       // Cambridge convention: Sunday = 1 .. Saturday = 7
       return { kind: 'integer', value: d.getDay() + 1 };
     }
@@ -233,6 +239,14 @@ export function callBuiltin(
       const day = asInteger(args[0], 'SETDATE');
       const month = asInteger(args[1], 'SETDATE');
       const year = asInteger(args[2], 'SETDATE');
+      if (month < 1 || month > 12 || day < 1 || day > 31) {
+        throw new Error(`Invalid date: ${day}/${month}/${year}.`);
+      }
+      const d = new Date(0);
+      d.setFullYear(year, month - 1, day);
+      if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) {
+        throw new Error(`Invalid calendar date: ${day}/${month}/${year}.`);
+      }
       return { kind: 'date', value: { day, month, year } };
     }
     case 'TODAY': {

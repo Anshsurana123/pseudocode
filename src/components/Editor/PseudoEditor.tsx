@@ -90,16 +90,73 @@ export const PseudoEditor: React.FC<PseudoEditorProps> = ({
     });
   };
 
+  const convertArrowsOutsideStringsAndComments = (text: string, selStart: number): { next: string; delta: number } => {
+    let out = '';
+    let i = 0;
+    let delta = 0;
+    let inString: '"' | "'" | '“' | '‘' | null = null;
+    let inComment = false;
+
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === '\n') {
+        inComment = false;
+        inString = null;
+        out += ch;
+        i++;
+        continue;
+      }
+      if (inComment) {
+        out += ch;
+        i++;
+        continue;
+      }
+      if (inString) {
+        out += ch;
+        if (
+          (inString === '"' && ch === '"') ||
+          (inString === "'" && ch === "'") ||
+          (inString === '“' && (ch === '”' || ch === '"')) ||
+          (inString === '‘' && (ch === '’' || ch === "'"))
+        ) {
+          inString = null;
+        }
+        i++;
+        continue;
+      }
+      if (ch === '/' && text[i + 1] === '/') {
+        inComment = true;
+        out += '//';
+        i += 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
+        inString = ch;
+        out += ch;
+        i++;
+        continue;
+      }
+      if (ch === '<' && text[i + 1] === '-') {
+        out += '←';
+        if (i + 2 <= selStart) delta -= 1;
+        i += 2;
+        continue;
+      }
+      out += ch;
+      i++;
+    }
+    return { next: out, delta };
+  };
+
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     let next = e.target.value;
     const selStart = e.target.selectionStart;
     let delta = 0;
 
     if (state.autoConvertArrow && next.includes('<-')) {
-      const beforeCursor = next.slice(0, selStart);
-      const countBefore = (beforeCursor.match(/<-/g) || []).length;
-      next = next.replace(/<-/g, '←');
-      delta = -countBefore; // '<-' (2 chars) -> '←' (1 char)
+      const converted = convertArrowsOutsideStringsAndComments(next, selStart);
+      next = converted.next;
+      delta = converted.delta;
     }
 
     onChange(next);

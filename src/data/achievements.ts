@@ -100,7 +100,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'blitz-10',
     title: 'Lightning Reflexes',
-    description: 'Score 10+ in a Speed Blitz round.',
+    description: 'Answer 10+ questions correctly in a Speed Blitz round.',
     icon: 'Zap',
     xpBonus: 80,
   },

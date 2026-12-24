@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Flame, Play, RotateCcw, Timer, Trophy, Zap } from 'lucide-react';
 import { generateBlitzQuestion, type BlitzCategory, type BlitzQuestion } from '../../data/blitzGenerator';
 import { useGameStore } from '../../state/useGameStore';
@@ -27,18 +27,25 @@ export const SpeedBlitz: React.FC = () => {
   const [answered, setAnswered] = useState(0);
   const [correct, setCorrect] = useState(0);
 
+  const scoreRef = useRef(score);
+  const correctRef = useRef(correct);
+  const maxComboRef = useRef(maxCombo);
+  scoreRef.current = score;
+  correctRef.current = correct;
+  maxComboRef.current = maxCombo;
+
   useEffect(() => {
     if (phase !== 'playing' || mode !== 'arcade') return;
     if (timeLeft <= 0) {
       setPhase('summary');
-      const xpGain = Math.min(200, score * 3);
-      recordBlitzScore(correct, maxCombo, xpGain);
+      const xpGain = Math.min(200, scoreRef.current * 3);
+      recordBlitzScore(correctRef.current, maxComboRef.current, xpGain);
       playSound('victory');
       return;
     }
     const timer = window.setTimeout(() => setTimeLeft((t) => t - 1), 1000);
     return () => window.clearTimeout(timer);
-  }, [phase, mode, timeLeft, score, correct, maxCombo, recordBlitzScore, playSound]);
+  }, [phase, mode, timeLeft, recordBlitzScore, playSound]);
 
   const startGame = () => {
     setScore(0);

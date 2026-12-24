@@ -486,7 +486,27 @@ class Parser {
   private looksLikeCaseLabel(): boolean {
     if (this.checkKeyword('ENDCASE') || this.checkKeyword('OTHERWISE')) return true;
     // Scan ahead on the same line for ':' before NEWLINE/EOF (avoiding ':' inside DECLARE)
-    if (this.checkKeyword('DECLARE') || this.checkKeyword('IF') || this.checkKeyword('FOR') || this.checkKeyword('WHILE') || this.checkKeyword('REPEAT') || this.checkKeyword('OUTPUT') || this.checkKeyword('INPUT') || this.checkKeyword('CALL') || this.checkKeyword('RETURN')) {
+    if (
+      this.checkKeyword('DECLARE') ||
+      this.checkKeyword('DEFINE') ||
+      this.checkKeyword('CONSTANT') ||
+      this.checkKeyword('TYPE') ||
+      this.checkKeyword('OPENFILE') ||
+      this.checkKeyword('CLOSEFILE') ||
+      this.checkKeyword('READFILE') ||
+      this.checkKeyword('WRITEFILE') ||
+      this.checkKeyword('SEEK') ||
+      this.checkKeyword('GETRECORD') ||
+      this.checkKeyword('PUTRECORD') ||
+      this.checkKeyword('IF') ||
+      this.checkKeyword('FOR') ||
+      this.checkKeyword('WHILE') ||
+      this.checkKeyword('REPEAT') ||
+      this.checkKeyword('OUTPUT') ||
+      this.checkKeyword('INPUT') ||
+      this.checkKeyword('CALL') ||
+      this.checkKeyword('RETURN')
+    ) {
       return false;
     }
     let i = 0;
@@ -684,6 +704,7 @@ class Parser {
     let args: Expr[] = [];
     if (callee.kind === 'call') {
       args = callee.args;
+      this.consumeEndOfStatement();
       return { kind: 'call', callee: callee.callee, args, hasCallKeyword: true, line: start.line };
     }
     if (this.matchType('LPAREN')) {

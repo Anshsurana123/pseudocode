@@ -11,6 +11,7 @@ export const SandboxLab: React.FC = () => {
   const { sandboxPayload, clearSandboxPayload, recordSandboxRun, playSound } = useGameStore();
   const defaultTpl = SANDBOX_TEMPLATES[0];
 
+  const [selectedTemplateId, setSelectedTemplateId] = useState(defaultTpl.id);
   const [activeTitle, setActiveTitle] = useState(defaultTpl.title);
   const [code, setCode] = useState(defaultTpl.code);
   const [inputText, setInputText] = useState((defaultTpl.inputs ?? []).join('\n'));
@@ -22,11 +23,13 @@ export const SandboxLab: React.FC = () => {
 
   useEffect(() => {
     if (!sandboxPayload) return;
+    setSelectedTemplateId('custom');
     setCode(sandboxPayload.code);
     setInputText((sandboxPayload.inputs ?? []).join('\n'));
     setFiles(sandboxPayload.files ?? []);
     setActiveTitle(sandboxPayload.title ?? 'Codex Example');
     setExecution(null);
+    setStepIdx(0);
     clearSandboxPayload();
   }, [sandboxPayload, clearSandboxPayload]);
 
@@ -39,11 +42,13 @@ export const SandboxLab: React.FC = () => {
   const loadTemplate = (id: string) => {
     const tpl = SANDBOX_TEMPLATES.find((t) => t.id === id);
     if (!tpl) return;
+    setSelectedTemplateId(tpl.id);
     setActiveTitle(tpl.title);
     setCode(tpl.code);
     setInputText((tpl.inputs ?? []).join('\n'));
     setFiles(tpl.files ?? []);
     setExecution(null);
+    setStepIdx(0);
     playSound('click');
   };
 
@@ -61,7 +66,11 @@ export const SandboxLab: React.FC = () => {
     if (!name) return;
     setFiles((prev) => [
       ...prev.filter((f) => f.name.toLowerCase() !== name.toLowerCase()),
-      { name, kind: 'text', lines: newFileContent.replace(/\\n/g, '\n').split('\n') },
+      {
+        name,
+        kind: 'text',
+        lines: newFileContent === '' ? [] : newFileContent.replace(/\\n/g, '\n').split('\n'),
+      },
     ]);
     setNewFileName('');
     setNewFileContent('');
@@ -80,10 +89,15 @@ export const SandboxLab: React.FC = () => {
 
         <select
           onChange={(e) => loadTemplate(e.target.value)}
-          defaultValue={defaultTpl.id}
+          value={selectedTemplateId}
           className="px-3 py-2 rounded-xl border text-xs font-semibold outline-none cursor-pointer"
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
         >
+          {selectedTemplateId === 'custom' && (
+            <option value="custom" disabled>
+              Loaded: {activeTitle}
+            </option>
+          )}
           {SANDBOX_TEMPLATES.map((t) => (
             <option key={t.id} value={t.id}>
               Template: {t.title} ({t.level})
@@ -179,7 +193,10 @@ export const SandboxLab: React.FC = () => {
             stepIdx={stepIdx}
             setStepIdx={setStepIdx}
             onRun={handleRun}
-            onReset={() => setExecution(null)}
+            onReset={() => {
+              setExecution(null);
+              setStepIdx(0);
+            }}
             inputText={inputText}
             setInputText={setInputText}
             defaultTab="console"

@@ -3,6 +3,7 @@ import { CheckCircle2, ChevronLeft, Lightbulb, Play, Table2 } from 'lucide-react
 import { buildTraceTable, executePseudocode } from '../../engine';
 import type { TraceQuest } from '../../data/types';
 import { useGameStore } from '../../state/useGameStore';
+import { InlineText } from '../Common/InlineText';
 import { VictoryModal } from '../Common/VictoryModal';
 import { HighlightedCodeBlock } from '../Editor/highlightPseudo';
 
@@ -112,7 +113,9 @@ export const TraceLabStage: React.FC<TraceLabStageProps> = ({ quest, onBack, onN
           <Table2 className="w-3.5 h-3.5" /> Paper 2 Trace Table Lab
         </div>
         <h1 className="font-display font-bold text-2xl mt-0.5">{quest.title}</h1>
-        <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>{quest.prompt}</p>
+        <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>
+          <InlineText text={quest.prompt} />
+        </p>
         {quest.inputs && quest.inputs.length > 0 && (
           <div className="mt-2 text-xs font-mono-code" style={{ color: 'var(--text-muted)' }}>
             Input stream: {quest.inputs.map((x) => `"${x}"`).join(', ')}
@@ -234,7 +237,7 @@ export const TraceLabStage: React.FC<TraceLabStageProps> = ({ quest, onBack, onN
             <div className="p-3 rounded-xl border text-xs space-y-1" style={{ backgroundColor: 'var(--amber-soft)', borderColor: 'var(--amber)' }}>
               {quest.hints.slice(0, hintsShown).map((h, i) => (
                 <div key={i}>
-                  <strong>Hint {i + 1}:</strong> {h}
+                  <strong>Hint {i + 1}:</strong> <InlineText text={h} />
                 </div>
               ))}
             </div>

@@ -12,6 +12,7 @@ import {
 import { computeStructuralIndents, gradeSolution } from '../../engine';
 import type { ParsonsLine, ParsonsQuest } from '../../data/types';
 import { useGameStore } from '../../state/useGameStore';
+import { InlineText } from '../Common/InlineText';
 import { VictoryModal } from '../Common/VictoryModal';
 import { highlightLine } from '../Editor/highlightPseudo';
 
@@ -51,6 +52,7 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
   const [lines, setLines] = useState<PlacedLine[]>(initialLines);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [hintsShown, setHintsShown] = useState(0);
+  const [autoIndented, setAutoIndented] = useState(false);
   const [wrongIndentIds, setWrongIndentIds] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string; output?: string[] } | null>(null);
   const [victory, setVictory] = useState<{ stars: 1 | 2 | 3; xp: number; badges: string[]; score: number } | null>(null);
@@ -93,7 +95,8 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
   };
 
   const handleCheck = () => {
-    const g = gradeSolution(assembled, quest.testCases, hintsShown, { seed: 42 });
+    const totalHints = hintsShown + (autoIndented ? 1 : 0);
+    const g = gradeSolution(assembled, quest.testCases, totalHints, { seed: 42 });
 
     if (!g.passed) {
       setWrongIndentIds([]);
@@ -151,8 +154,8 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
 
     setWrongIndentIds([]);
     playSound('victory');
-    const stars: 1 | 2 | 3 = hintsShown === 0 && g.lint.complianceScore >= 95 ? 3 : 2;
-    const res = completeQuest(quest.id, stars, g.lint.complianceScore, hintsShown, quest.xpReward);
+    const stars: 1 | 2 | 3 = totalHints === 0 && g.lint.complianceScore >= 95 ? 3 : 2;
+    const res = completeQuest(quest.id, stars, g.lint.complianceScore, totalHints, quest.xpReward);
     setVictory({ stars, xp: res.xpEarned, badges: res.newAchievements, score: g.lint.complianceScore });
     setFeedback({ ok: true, msg: 'All tests, Cambridge rules, and indentation passed!', output: g.execution.outputs });
   };
@@ -164,7 +167,7 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
     });
     setWrongIndentIds([]);
     setFeedback(null);
-    setHintsShown((h) => h + 1);
+    setAutoIndented(true);
     playSound('click');
   };
 
@@ -188,7 +191,9 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
           Parsons Code Puzzle
         </div>
         <h1 className="font-display font-bold text-2xl mt-0.5">{quest.title}</h1>
-        <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>{quest.prompt}</p>
+        <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>
+          <InlineText text={quest.prompt} />
+        </p>
       </div>
 
       <div className="rounded-2xl border p-4 space-y-2" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}>
@@ -296,7 +301,7 @@ export const ParsonsStage: React.FC<ParsonsStageProps> = ({ quest, onBack, onNex
         <div className="p-3 rounded-xl border text-xs space-y-1" style={{ backgroundColor: 'var(--amber-soft)', borderColor: 'var(--amber)' }}>
           {quest.hints.slice(0, hintsShown).map((h, i) => (
             <div key={i}>
-              <span className="font-bold">Hint {i + 1}:</span> {h}
+              <span className="font-bold">Hint {i + 1}:</span> <InlineText text={h} />
             </div>
           ))}
         </div>

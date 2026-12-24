@@ -80,6 +80,7 @@ export interface ObjectValue {
   className: string;
   fields: Map<string, PseudoValue>;
   fieldVisibility: Map<string, 'PUBLIC' | 'PRIVATE'>;
+  fieldTypes?: Map<string, TypeSpec>;
 }
 
 export type PseudoValue =
@@ -364,7 +365,7 @@ export interface TestCase {
   inputs?: string[];
   initialFiles?: VirtualFileInit[];
   expectedOutputs?: string[];
-  outputMatchMode?: 'exact' | 'trimmed' | 'contains' | 'lines' | 'custom';
+  outputMatchMode?: 'exact' | 'trimmed' | 'contains' | 'lines';
   expectedVars?: Record<string, string>;
   expectedFiles?: Record<string, string[]>;
   hidden?: boolean;

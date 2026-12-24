@@ -157,7 +157,7 @@ OUTPUT NextSeason`,
       level: 'A-Level',
       guideRef: 'Guide §9.2, p. 27',
       estimatedMin: 5,
-      prompt: 'To shift records 2..3 up to 3..4 without overwriting record 3 before reading it, you MUST loop **backwards** (`3 TO 2 STEP -1`). Fix line 10 and insert `NewPupil` at position 2!',
+      prompt: 'To shift records 2..3 up to 3..4 without overwriting record 3 before reading it, you MUST loop **backwards** (`3 TO 2 STEP -1`). Fix line 9 and insert `NewPupil` at position 2!',
       buggyCode: `TYPE Student
    DECLARE LastName : STRING
 ENDTYPE

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Award, CheckCircle2, Clock, GraduationCap, Pause, Play, XCircle } from 'lucide-react';
 import { EXAM_PAPERS } from '../../data/examPapers';
 import type { ExamPaper, ExamTask } from '../../data/types';
@@ -18,6 +18,17 @@ function normalizeTraceCell(s: string): string {
   return s.trim().toLowerCase().replace(/^"|"$/g, '').replace(/^'|'$/g, '');
 }
 
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function stripCommentsAndStrings(src: string): string {
+  return src
+    .replace(/\/\/[^\n]*/g, '')
+    .replace(/"[^"]*"/g, '')
+    .replace(/'[^']*'/g, '');
+}
+
 export const ExamSimulator: React.FC = () => {
   const { recordExamSubmit, playSound } = useGameStore();
   const [selectedPaper, setSelectedPaper] = useState<ExamPaper | null>(null);
@@ -26,13 +37,6 @@ export const ExamSimulator: React.FC = () => {
   const [codeAnswers, setCodeAnswers] = useState<Record<string, string>>({});
   const [traceAnswers, setTraceAnswers] = useState<Record<string, Record<string, string>>>({});
   const [results, setResults] = useState<Record<string, TaskEvaluation> | null>(null);
-
-  useEffect(() => {
-    if (!selectedPaper || results || paused) return;
-    if (secondsLeft <= 0) return;
-    const t = window.setTimeout(() => setSecondsLeft((s) => s - 1), 1000);
-    return () => window.clearTimeout(t);
-  }, [selectedPaper, results, paused, secondsLeft]);
 
   const startPaper = (paper: ExamPaper) => {
     setSelectedPaper(paper);
@@ -60,7 +64,7 @@ export const ExamSimulator: React.FC = () => {
     return map;
   }, [selectedPaper]);
 
-  const handleSubmitPaper = () => {
+  const handleSubmitPaper = useCallback(() => {
     if (!selectedPaper) return;
     const evals: Record<string, TaskEvaluation> = {};
     let totalEarned = 0;
@@ -90,12 +94,12 @@ export const ExamSimulator: React.FC = () => {
       } else {
         const src = codeAnswers[task.id] ?? '';
         const g = gradeSolution(src, task.testCases ?? [], 0, { seed: 42 });
-        const lint = lintPseudocode(src);
-        const unchanged = (task.starterCode ?? '').trim() === src.trim();
-        const strippedCode = src
-          .replace(/\/\/[^\n]*/g, '')
-          .replace(/"[^"]*"/g, '')
-          .replace(/'[^']*'/g, '');
+        const lint = g.lint;
+        const starterSrc = task.starterCode ?? '';
+        const unchanged = starterSrc.trim() === src.trim();
+        const starterStmtCount = lintPseudocode(starterSrc).statementCount;
+        const strippedStarter = stripCommentsAndStrings(starterSrc);
+        const strippedCode = stripCommentsAndStrings(src);
 
         for (const mp of task.markScheme) {
           let ok = false;
@@ -108,10 +112,16 @@ export const ExamSimulator: React.FC = () => {
               lint.errorCount === 0 &&
               lint.complianceScore >= 95;
           } else if (mp.check === 'keyword' && mp.keyword) {
+            const esc = escapeRegex(mp.keyword);
+            const sb = /^\w/.test(mp.keyword) ? '\\b' : '';
+            const eb = /\w$/.test(mp.keyword) ? '\\b' : '';
+            const re = new RegExp(`${sb}${esc}${eb}`, 'i');
+            const starterHadKw = re.test(strippedStarter);
             ok =
               !unchanged &&
               lint.statementCount > 0 &&
-              new RegExp(`\\b${mp.keyword}\\b`, 'i').test(strippedCode);
+              re.test(strippedCode) &&
+              (!starterHadKw || lint.statementCount > starterStmtCount);
           }
           if (ok) taskEarned += mp.points;
           notes.push({ code: mp.code, desc: mp.description, passed: ok, pts: ok ? mp.points : 0 });
@@ -125,7 +135,17 @@ export const ExamSimulator: React.FC = () => {
     setResults(evals);
     recordExamSubmit(totalEarned * 10);
     playSound(totalEarned >= selectedPaper.totalMarks * 0.7 ? 'victory' : 'pass');
-  };
+  }, [selectedPaper, traceTables, traceAnswers, codeAnswers, recordExamSubmit, playSound]);
+
+  useEffect(() => {
+    if (!selectedPaper || results || paused) return;
+    if (secondsLeft <= 0) {
+      handleSubmitPaper();
+      return;
+    }
+    const t = window.setTimeout(() => setSecondsLeft((s) => s - 1), 1000);
+    return () => window.clearTimeout(t);
+  }, [selectedPaper, results, paused, secondsLeft, handleSubmitPaper]);
 
   const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 

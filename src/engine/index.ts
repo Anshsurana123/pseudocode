@@ -15,6 +15,10 @@ function normalizeOut(s: string): string {
   return s.replace(/\r/g, '').trim().replace(/\s+/g, ' ');
 }
 
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export function gradeSolution(
   source: string,
   testCases: TestCase[],
@@ -23,7 +27,8 @@ export function gradeSolution(
 ): GradeResult {
   const lint = lintPseudocode(source);
   const results: TestCaseResult[] = [];
-  let lastExec = executePseudocode(source, { seed: options.seed ?? 42 });
+  let lastExec = testCases.length === 0 ? executePseudocode(source, { seed: options.seed ?? 42 }) : null;
+  let visibleExec: typeof lastExec = null;
 
   for (const tc of testCases) {
     const exec = executePseudocode(source, {
@@ -32,6 +37,9 @@ export function gradeSolution(
       seed: options.seed ?? 42,
     });
     lastExec = exec;
+    if (!tc.hidden && visibleExec === null) {
+      visibleExec = exec;
+    }
 
     if (!exec.ok) {
       results.push({
@@ -56,7 +64,10 @@ export function gradeSolution(
         .replace(/"[^"]*"/g, '')
         .replace(/'[^']*'/g, '');
       for (const kw of tc.mustContainKeywords) {
-        const re = new RegExp(`\\b${kw}\\b`, 'i');
+        const escaped = escapeRegex(kw);
+        const startBoundary = /^\w/.test(kw) ? '\\b' : '';
+        const endBoundary = /\w$/.test(kw) ? '\\b' : '';
+        const re = new RegExp(`${startBoundary}${escaped}${endBoundary}`, 'i');
         if (!re.test(stripped)) {
           passed = false;
           reasons.push(`Solution must use '${kw}'.`);
@@ -165,13 +176,15 @@ export function gradeSolution(
     else stars = 1;
   }
 
+  const chosenExec = visibleExec ?? lastExec ?? executePseudocode(source, { seed: options.seed ?? 42 });
+
   return {
     passed: allPassed,
     passedCount,
     totalCount: results.length,
     results,
     lint,
-    execution: lastExec,
+    execution: chosenExec,
     stars,
     lintBlocked: testsAllPassed && lintBlocked,
   };

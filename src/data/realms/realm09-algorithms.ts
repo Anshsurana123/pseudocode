@@ -260,7 +260,7 @@ OUTPUT A[1], ",", A[2], ",", A[3], ",", A[4]`,
       specBullets: [
         'Outer FOR I ← 2 TO 5',
         'Save Current ← A[I] and set J ← I - 1',
-        'WHILE (J >= 1) AND (A[J] > Current) — shift A[J + 1] ← A[J] and decrement J',
+        'Use a WHILE loop with a Placed flag to shift A[J + 1] ← A[J] and decrement J safely (avoiding A[0])',
         'Place A[J + 1] ← Current after ENDWHILE',
       ],
       starterCode: `DECLARE A : ARRAY[1:5] OF INTEGER
@@ -275,46 +275,6 @@ NEXT I
 // Write Insertion Sort below
 `,
       referenceSolution: `DECLARE A : ARRAY[1:5] OF INTEGER
-DECLARE I : INTEGER
-DECLARE J : INTEGER
-DECLARE Current : INTEGER
-
-FOR I ← 1 TO 5
-   INPUT A[I]
-NEXT I
-
-FOR I ← 2 TO 5
-   Current ← A[I]
-   J ← I - 1
-   WHILE J >= 1
-      IF A[J] > Current THEN
-         A[J + 1] ← A[J]
-         J ← J - 1
-      ELSE
-         J ← 0
-      ENDIF
-   ENDWHILE
-   // Wait - keep exact index by tracking Pos!
-NEXT I`,
-      defaultInputs: ['9', '2', '8', '4', '5'],
-      testCases: [
-        { id: 'tc1', label: '9,2,8,4,5 → 2,4,5,8,9', inputs: ['9', '2', '8', '4', '5'], expectedOutputs: ['2,4,5,8,9'], mustContainKeywords: ['FOR', 'WHILE', 'ENDWHILE'] },
-        { id: 'tc2', label: '5,4,3,2,1 → 1,2,3,4,5', inputs: ['5', '4', '3', '2', '1'], expectedOutputs: ['1,2,3,4,5'], hidden: true },
-        { id: 'tc3', label: '1,2,3,4,5 → 1,2,3,4,5', inputs: ['1', '2', '3', '4', '5'], expectedOutputs: ['1,2,3,4,5'], hidden: true },
-      ],
-      hints: [
-        'Use a BOOLEAN flag `Placed` so you don’t accidentally corrupt `J` when breaking out of the WHILE loop (since A[0] would be out of bounds if evaluated inside the same AND!).',
-        'Check `IF A[J] > Current THEN A[J + 1] ← A[J]; J ← J - 1 ELSE Placed ← TRUE ENDIF`.',
-        'After ENDWHILE, write `A[J + 1] ← Current`.',
-      ],
-    },
-  ],
-};
-
-// Fix referenceSolution cleanly (using Placed flag so A[0] is never accessed!)
-const q5 = realm09Algorithms.quests[4];
-if (q5.type === 'code') {
-  q5.referenceSolution = `DECLARE A : ARRAY[1:5] OF INTEGER
 DECLARE I : INTEGER
 DECLARE J : INTEGER
 DECLARE Current : INTEGER
@@ -339,5 +299,18 @@ FOR I ← 2 TO 5
    A[J + 1] ← Current
 NEXT I
 
-OUTPUT A[1], ",", A[2], ",", A[3], ",", A[4], ",", A[5]`;
-}
+OUTPUT A[1], ",", A[2], ",", A[3], ",", A[4], ",", A[5]`,
+      defaultInputs: ['9', '2', '8', '4', '5'],
+      testCases: [
+        { id: 'tc1', label: '9,2,8,4,5 → 2,4,5,8,9', inputs: ['9', '2', '8', '4', '5'], expectedOutputs: ['2,4,5,8,9'], mustContainKeywords: ['FOR', 'WHILE', 'ENDWHILE'] },
+        { id: 'tc2', label: '5,4,3,2,1 → 1,2,3,4,5', inputs: ['5', '4', '3', '2', '1'], expectedOutputs: ['1,2,3,4,5'], hidden: true },
+        { id: 'tc3', label: '1,2,3,4,5 → 1,2,3,4,5', inputs: ['1', '2', '3', '4', '5'], expectedOutputs: ['1,2,3,4,5'], hidden: true },
+      ],
+      hints: [
+        'Use a BOOLEAN flag `Placed` so you never read `A[0]` if your language does not short-circuit `AND`.',
+        'Check `IF A[J] > Current THEN A[J + 1] ← A[J]; J ← J - 1 ELSE Placed ← TRUE ENDIF`.',
+        'After ENDWHILE, write `A[J + 1] ← Current`.',
+      ],
+    },
+  ],
+};

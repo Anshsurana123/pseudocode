@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, ChevronLeft, Sparkles } from 'lucide-react
 import { executePseudocode, lintPseudocode } from '../../engine';
 import type { LessonQuest } from '../../data/types';
 import { useGameStore } from '../../state/useGameStore';
+import { InlineText } from '../Common/InlineText';
 import { VictoryModal } from '../Common/VictoryModal';
 import { ExecutionPanel } from '../Editor/ExecutionPanel';
 import { PseudoEditor } from '../Editor/PseudoEditor';
@@ -92,7 +93,9 @@ export const LessonStage: React.FC<LessonStageProps> = ({ quest, onBack, onNextQ
                 </span>
               )}
             </div>
-            <p className="text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{card.body}</p>
+            <p className="text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              <InlineText text={card.body} />
+            </p>
 
             {card.codeExample && <HighlightedCodeBlock code={card.codeExample} />}
 
@@ -123,7 +126,7 @@ export const LessonStage: React.FC<LessonStageProps> = ({ quest, onBack, onNextQ
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--amber)' }} />
                 <div>
                   <span className="font-bold">Examiner Trap: </span>
-                  {card.trap}
+                  <InlineText text={card.trap} />
                 </div>
               </div>
             )}
@@ -155,7 +158,9 @@ export const LessonStage: React.FC<LessonStageProps> = ({ quest, onBack, onNextQ
             onRun={handleRun}
             onReset={() => {
               setCode(quest.playgroundCode);
+              setInputText((quest.playgroundInputs ?? []).join('\n'));
               setExecution(null);
+              setStepIdx(0);
             }}
             inputText={inputText}
             setInputText={setInputText}
@@ -181,7 +186,7 @@ export const LessonStage: React.FC<LessonStageProps> = ({ quest, onBack, onNextQ
           return (
             <div key={q.id} className="space-y-2.5">
               <div className="text-sm font-semibold">
-                {qIdx + 1}. {q.prompt}
+                {qIdx + 1}. <InlineText text={q.prompt} />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {q.options.map((opt, optIdx) => {
@@ -222,7 +227,9 @@ export const LessonStage: React.FC<LessonStageProps> = ({ quest, onBack, onNextQ
               {checked && (
                 <div className="text-xs p-2.5 rounded-lg" style={{ backgroundColor: isCorrect ? 'var(--emerald-soft)' : 'var(--rose-soft)', color: isCorrect ? 'var(--emerald)' : 'var(--rose)' }}>
                   {isCorrect ? 'Correct! ' : 'Not quite. '}
-                  <span style={{ color: 'var(--text-primary)' }}>{q.explanation}</span>
+                  <span style={{ color: 'var(--text-primary)' }}>
+                    <InlineText text={q.explanation} />
+                  </span>
                 </div>
               )}
             </div>
